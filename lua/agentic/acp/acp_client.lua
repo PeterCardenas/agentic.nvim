@@ -1305,6 +1305,11 @@ return ACPClient
 
 --- @class agentic.acp.SessionInfoUpdate
 --- @field sessionUpdate "session_info_update"
+--- @field _meta? table
+
+--- @class agentic.acp.ActivityUpdate
+--- @field sessionUpdate "activity_update"
+--- @field activity "running" | "settled"
 
 --- @class agentic.acp.ConfigOptionsUpdate
 --- @field sessionUpdate "config_option_update"
@@ -1321,6 +1326,7 @@ return ACPClient
 --- | agentic.acp.CurrentModeUpdate
 --- | agentic.acp.UsageUpdate
 --- | agentic.acp.SessionInfoUpdate
+--- | agentic.acp.ActivityUpdate
 --- | agentic.acp.ConfigOptionsUpdate
 
 --- @class agentic.acp.PermissionOption

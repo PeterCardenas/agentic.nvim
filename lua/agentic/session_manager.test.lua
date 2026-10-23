@@ -271,6 +271,86 @@ describe("agentic.SessionManager", function()
             schedule_stub:revert()
         end)
 
+        describe("activity_update", function()
+            local function activity(activity_name)
+                return {
+                    sessionUpdate = "activity_update",
+                    activity = activity_name,
+                }
+            end
+
+            it(
+                "updates only the receiving session and starts resumed activity",
+                function()
+                    local first = make_session({}, false)
+                    local second = make_session({}, false)
+                    SessionManager._on_session_update(
+                        first,
+                        activity("running")
+                    )
+                    assert.is_true(first.is_generating)
+                    assert.is_false(second.is_generating)
+                    assert.equal(1, first.status_animation.start.call_count)
+                    assert.equal(
+                        "generating",
+                        first.status_animation.start.calls[1][2]
+                    )
+                end
+            )
+
+            it("flushes and stops an unsolicited settled activity", function()
+                local session = make_session({}, true)
+                local flush = spy.new(function() end)
+                local stop = spy.new(function() end)
+                session._turn_start_time = nil
+                session._flush_pending_agent_message = flush
+                session.status_animation.stop = stop
+                SessionManager._on_session_update(session, activity("settled"))
+                assert.spy(flush).was.called(1)
+                assert.is_false(session.is_generating)
+                assert.spy(stop).was.called(1)
+            end)
+
+            it(
+                "does not steal ownership from an explicit prompt turn",
+                function()
+                    local session = make_session({}, true)
+                    local flush = spy.new(function() end)
+                    local stop = spy.new(function() end)
+                    session._turn_start_time = 123
+                    session._flush_pending_agent_message = flush
+                    session.status_animation.stop = stop
+                    SessionManager._on_session_update(
+                        session,
+                        activity("settled")
+                    )
+                    assert.is_true(session.is_generating)
+                    assert.spy(flush).was.called(1)
+                    assert.spy(stop).was.called(0)
+                end
+            )
+
+            it(
+                "does not restart generation for chunks after settled",
+                function()
+                    local events = {}
+                    local session, _, _, start = make_session(events, true)
+                    session._turn_start_time = nil
+                    session.status_animation.stop = spy.new(function() end)
+                    SessionManager._on_session_update(
+                        session,
+                        activity("settled")
+                    )
+                    SessionManager._on_session_update(
+                        session,
+                        message_update("agent_message_chunk", "late")
+                    )
+                    assert.is_false(session.is_generating)
+                    assert.spy(start).was.called(0)
+                end
+            )
+        end)
+
         it("starts animation for chunks during the foreground turn", function()
             local events = {}
             local session, _, _, start_animation = make_session(events, true)

@@ -506,6 +506,19 @@ function SessionManager:_on_session_update(update)
     elseif update.sessionUpdate == "config_option_update" then
         --- @cast update agentic.acp.ConfigOptionsUpdate
         self:_handle_new_config_options(update.configOptions)
+    elseif update.sessionUpdate == "activity_update" then
+        --- @cast update agentic.acp.ActivityUpdate
+        -- Resumed provider work has no send_prompt callback to own completion.
+        -- Keep ordinary prompt completion owned by its callback.
+        if update.activity == "running" then
+            self.is_generating = true
+            self.status_animation:start("generating")
+        elseif
+            update.activity == "settled" and self._turn_start_time == nil
+        then
+            self.is_generating = false
+            self.status_animation:stop()
+        end
     elseif update.sessionUpdate == "session_info_update" then
         -- Cursor may emit session metadata updates (e.g. title); ignore for now.
     elseif update.sessionUpdate == "usage_update" then

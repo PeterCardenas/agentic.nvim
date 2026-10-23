@@ -1,3 +1,4 @@
+--- @diagnostic disable: access-invisible
 local assert = require("tests.helpers.assert")
 
 describe("agentic.acp.AgentInstance", function()
@@ -6,6 +7,7 @@ describe("agentic.acp.AgentInstance", function()
         package.loaded["agentic.config_default"] = nil
         package.loaded["agentic.acp.agent_instance"] = nil
         package.loaded["agentic.acp.acp_client"] = nil
+        package.loaded["agentic.acp.adapters.pi_acp_adapter"] = nil
         package.loaded["agentic.acp.acp_transport"] = nil
         package.preload["agentic.acp.acp_transport"] = nil
     end)
@@ -29,7 +31,7 @@ describe("agentic.acp.AgentInstance", function()
         assert.same({}, pi_provider.env)
     end)
 
-    it("creates a generic ACP client for pi-acp", function()
+    it("creates a Pi ACP adapter for pi-acp", function()
         package.preload["agentic.acp.acp_transport"] = function()
             return {
                 create_stdio_transport = function(_config, callbacks)
@@ -66,7 +68,11 @@ describe("agentic.acp.AgentInstance", function()
             end)
         )
 
-        assert.equal(client, ready_client)
+        assert.is_true(client == ready_client)
         assert.equal("pi-acp", client.provider_config.command)
+        local ACPClient = require("agentic.acp.acp_client")
+        assert.is_true(
+            client.__handle_session_update ~= ACPClient.__handle_session_update
+        )
     end)
 end)
