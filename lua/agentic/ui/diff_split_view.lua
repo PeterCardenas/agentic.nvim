@@ -171,7 +171,20 @@ end
 --- @return number|nil bufnr
 --- @return number|nil target_winid
 local function resolve_buf_and_win(abs_path, get_winid)
-    local bufnr = vim.fn.bufnr(abs_path)
+    local bufnr = -1
+    local normalized_abs_path =
+        vim.fn.resolve(vim.fn.fnamemodify(abs_path, ":p"))
+    for _, candidate_bufnr in ipairs(vim.api.nvim_list_bufs()) do
+        local candidate_name = vim.api.nvim_buf_get_name(candidate_bufnr)
+        if
+            candidate_name ~= ""
+            and vim.fn.resolve(vim.fn.fnamemodify(candidate_name, ":p"))
+                == normalized_abs_path
+        then
+            bufnr = candidate_bufnr
+            break
+        end
+    end
     if bufnr == -1 then
         bufnr = vim.fn.bufadd(abs_path)
     end
