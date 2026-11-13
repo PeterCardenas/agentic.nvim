@@ -696,7 +696,7 @@ describe("Maximize toggle with multiple tabpages", function()
     )
 
     it(
-        "new_session clears maximize state and restores bufhidden overrides",
+        "new_session preserves maximize state and restores bufhidden overrides",
         function()
             local buffers = create_bufhidden_editor_layout()
             toggle_widget()
@@ -706,7 +706,33 @@ describe("Maximize toggle with multiple tabpages", function()
 
             toggle_maximize(tab_id)
 
-            child.lua([[ require("agentic").new_session() ]])
+            local is_blank_reusable = child.lua(string.format(
+                [[
+                local registry = require("agentic.session_registry")
+                local session = registry.sessions[%d]
+                -- Deterministic blank-session fixture; no ACP turn is sent.
+                session.session_id = "fixture-blank-session"
+                session._is_creating_session = false
+                session.chat_history.has_user_message = false
+                return session:get_new_session_reuse_reason(
+                    registry.get_provider_for_tab_page(%d)
+                ) == "blank"
+            ]],
+                tab_id,
+                tab_id
+            ))
+            assert.is_true(is_blank_reusable)
+
+            local reused_session = child.lua(string.format(
+                [[
+                local registry = require("agentic.session_registry")
+                local original_session = registry.sessions[%d]
+                require("agentic").new_session()
+                return registry.sessions[%d] == original_session
+            ]],
+                tab_id,
+                tab_id
+            ))
             child.flush()
 
             local state = child.lua(
@@ -729,12 +755,136 @@ describe("Maximize toggle with multiple tabpages", function()
                 )
             )
 
-            assert.same(before, snapshot_editor_layout(tab_id))
-            assert.is_false(state.is_maximized)
+            assert.is_true(reused_session)
+            assert.is_true(state.is_maximized)
             assert.is_true(state.wipe_valid)
             assert.is_true(state.delete_valid)
-            assert.equal("wipe", state.wipe_bufhidden)
-            assert.equal("delete", state.delete_bufhidden)
+            assert.equal("hide", state.wipe_bufhidden)
+            assert.equal("hide", state.delete_bufhidden)
+
+            toggle_maximize(tab_id)
+            assert.is_false(snapshot_tab_state(tab_id).is_maximized)
+            assert.same(before, snapshot_editor_layout(tab_id))
+            assert.equal(
+                "wipe",
+                child.lua_get(
+                    string.format("vim.bo[%d].bufhidden", buffers.wipe)
+                )
+            )
+            assert.equal(
+                "delete",
+                child.lua_get(
+                    string.format("vim.bo[%d].bufhidden", buffers.delete)
+                )
+            )
+        end
+    )
+
+    it(
+        "reuses a maximized creating session across repeated new-session resets",
+        function()
+            create_mixed_editor_layout()
+            toggle_widget()
+            local tab_id = child.api.nvim_get_current_tabpage()
+            local before = snapshot_editor_layout(tab_id)
+            toggle_maximize(tab_id)
+
+            local result = child.lua(string.format(
+                [[
+                local registry = require("agentic.session_registry")
+                local original_session = registry.sessions[%d]
+                -- Deterministic pending-session fixture; no ACP turn is sent.
+                original_session._is_creating_session = true
+                require("agentic").new_session()
+                require("agentic").new_session()
+                local session = registry.sessions[%d]
+                return {
+                    same_session = session == original_session,
+                    maximized = session.widget._maximize_state ~= nil,
+                }
+            ]],
+                tab_id,
+                tab_id
+            ))
+            child.flush()
+            assert.is_true(result.same_session)
+            assert.is_true(result.maximized)
+
+            toggle_maximize(tab_id)
+            assert.same(before, snapshot_editor_layout(tab_id))
+            assert.equal(2, child.lua_get("vim.api.nvim_win_get_cursor(0)[1]"))
+        end
+    )
+
+    it(
+        "replaces a used maximized session and keeps the replacement maximized",
+        function()
+            create_mixed_editor_layout()
+            toggle_widget()
+            local tab_id = child.api.nvim_get_current_tabpage()
+            local before = snapshot_editor_layout(tab_id)
+            toggle_maximize(tab_id)
+
+            local result = child.lua(string.format(
+                [[
+                local registry = require("agentic.session_registry")
+                local original_session = registry.sessions[%d]
+                -- Deterministic used-session fixture; no ACP turn is sent.
+                original_session.session_id = "fixture-used-session"
+                original_session._is_creating_session = false
+                original_session.chat_history.has_user_message = true
+                require("agentic").new_session()
+                local session = registry.sessions[%d]
+                return {
+                    replaced = session ~= original_session,
+                    maximized = session.widget._maximize_state ~= nil,
+                }
+            ]],
+                tab_id,
+                tab_id
+            ))
+            child.flush()
+            assert.is_true(result.replaced)
+            assert.is_true(result.maximized)
+
+            toggle_maximize(tab_id)
+            assert.same(before, snapshot_editor_layout(tab_id))
+            assert.equal(2, child.lua_get("vim.api.nvim_win_get_cursor(0)[1]"))
+        end
+    )
+
+    it("leaves an unmaximized replacement unmaximized", function()
+        toggle_widget()
+        local tab_id = child.api.nvim_get_current_tabpage()
+        child.lua(string.format(
+            [[
+            local session = require("agentic.session_registry").sessions[%d]
+            session.session_id = "fixture-used-session"
+            session._is_creating_session = false
+            session.chat_history.has_user_message = true
+        ]],
+            tab_id
+        ))
+
+        child.lua([[ require("agentic").new_session() ]])
+        child.flush()
+        assert.is_false(snapshot_tab_state(tab_id).is_maximized)
+    end)
+
+    it(
+        "creates a session when new_session is called with no session",
+        function()
+            local tab_id = child.api.nvim_get_current_tabpage()
+            child.lua([[ require("agentic").new_session() ]])
+            child.flush()
+            assert.is_true(
+                child.lua(
+                    string.format(
+                        "return require('agentic.session_registry').sessions[%d] ~= nil",
+                        tab_id
+                    )
+                )
+            )
         end
     )
 
@@ -813,6 +963,55 @@ describe("Maximize toggle with multiple tabpages", function()
                 tab1_id,
                 "Tab1 after hiding a maximized widget while Tab2 also has Agentic open"
             )
+        end
+    )
+
+    it(
+        "new_session on a maximized tab leaves the other tab untouched",
+        function()
+            create_mixed_editor_layout()
+            toggle_widget()
+            local first_tab = child.api.nvim_get_current_tabpage()
+            local first_layout = snapshot_editor_layout(first_tab)
+            toggle_maximize(first_tab)
+
+            child.cmd("tabnew")
+            create_mixed_editor_layout()
+            toggle_widget()
+            local second_tab = child.api.nvim_get_current_tabpage()
+            local second_layout = snapshot_editor_layout(second_tab)
+            local result = child.lua(
+                string.format(
+                    [[
+                local registry = require("agentic.session_registry")
+                local second_session = registry.sessions[%d]
+                vim.api.nvim_set_current_tabpage(%d)
+                require("agentic").new_session()
+                vim.api.nvim_set_current_tabpage(%d)
+                return {
+                    same_second_session = registry.sessions[%d] == second_session,
+                    first_maximized = registry.sessions[%d].widget._maximize_state ~= nil,
+                    second_maximized = registry.sessions[%d].widget._maximize_state ~= nil,
+                }
+            ]],
+                    second_tab,
+                    first_tab,
+                    second_tab,
+                    second_tab,
+                    first_tab,
+                    second_tab
+                )
+            )
+            child.flush()
+
+            assert.is_true(result.same_second_session)
+            assert.is_true(result.first_maximized)
+            assert.is_false(result.second_maximized)
+            assert.same(second_layout, snapshot_editor_layout(second_tab))
+
+            switch_to_tab(first_tab)
+            toggle_maximize(first_tab)
+            assert.same(first_layout, snapshot_editor_layout(first_tab))
         end
     )
 

@@ -147,6 +147,7 @@ function Agentic.new_session(opts)
         SessionRegistry.get_reusable_session(tab_page_id, provider_name)
 
     if reusable_session then
+        local was_maximized = reusable_session.widget._maximize_state ~= nil
         reusable_session.widget:_clear_maximize_state("new_session", {
             restore_layout = reusable_session.widget:is_open()
                 and vim.api.nvim_get_current_tabpage()
@@ -157,11 +158,17 @@ function Agentic.new_session(opts)
             reusable_session:add_selection_or_file_to_session()
         end
         reusable_session.widget:show(opts)
+        if was_maximized then
+            reusable_session.widget:_toggle_full_width()
+        end
         return
     end
 
     --- @type agentic.ui.ChatWidget.WinNrs|nil
     local saved_win_nrs
+
+    local was_maximized = old_session ~= nil
+        and old_session.widget._maximize_state ~= nil
 
     if old_session then
         old_session.widget:_clear_maximize_state("new_session", {
@@ -204,6 +211,9 @@ function Agentic.new_session(opts)
             session:add_selection_or_file_to_session()
         end
         session.widget:show(opts)
+        if was_maximized then
+            session.widget:_toggle_full_width()
+        end
     end
 end
 
