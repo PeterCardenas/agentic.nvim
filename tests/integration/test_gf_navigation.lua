@@ -2,6 +2,15 @@
 local assert = require("tests.helpers.assert")
 local Child = require("tests.helpers.child")
 
+--- @param expected string
+--- @param actual string
+local function assert_same_path(expected, actual)
+    assert.equal(
+        vim.uv.fs_realpath(expected) or expected,
+        vim.uv.fs_realpath(actual) or actual
+    )
+end
+
 describe("gf navigation in widget buffers", function()
     local child = Child:new()
 
@@ -161,7 +170,7 @@ describe("gf navigation in widget buffers", function()
                 )
             )
 
-            assert.equal(file_path, result.current_name)
+            assert_same_path(file_path, result.current_name)
             assert.is_true(result.other_bufnr_visible)
             assert.same(setup_info.other_lines, result.other_bufnr_lines)
             assert.is_true(result.chat_win_valid)
@@ -266,7 +275,7 @@ describe("gf navigation in widget buffers", function()
             assert.is_false(result.is_maximized_after)
             -- The file replaced the TARGET split's buffer (the one that was
             -- focused before maximizing), not the other split.
-            assert.equal(file_path, result.current_name)
+            assert_same_path(file_path, result.current_name)
             assert.is_false(result.current_buf_is_target_bufnr)
             -- The other split survived the restore completely untouched.
             assert.is_true(result.other_bufnr_visible)
@@ -370,7 +379,7 @@ describe("gf navigation in widget buffers", function()
                 setup.explorer_buf
             ))
 
-            assert.equal(file_path, result.current_name)
+            assert_same_path(file_path, result.current_name)
             assert.is_true(result.explorer_win_untouched)
             assert.is_true(result.explorer_buf_valid)
         end
@@ -473,7 +482,7 @@ describe("gf navigation in widget buffers", function()
                 )
             )
 
-            assert.equal(file_path, result.current_name)
+            assert_same_path(file_path, result.current_name)
             assert.is_true(result.terminal_win_untouched)
             assert.is_true(result.terminal_buf_valid)
         end

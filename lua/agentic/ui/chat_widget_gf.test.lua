@@ -32,6 +32,16 @@ local function must_find(s, sub, init)
     return pos --[[@as integer]]
 end
 
+--- @param expected string
+--- @param actual string|nil
+local function assert_same_path(expected, actual)
+    local actual_path = assert.not_nil(actual)
+    assert.equal(
+        vim.uv.fs_realpath(expected) or expected,
+        vim.uv.fs_realpath(actual_path) or actual_path
+    )
+end
+
 describe("agentic.ui.chat_widget_gf", function()
     describe("find_path_candidates", function()
         it("finds a plain path token with no suffix", function()
@@ -254,7 +264,7 @@ describe("agentic.ui.chat_widget_gf", function()
             local file_path = create_test_file()
             local abs_path, target_line, target_col =
                 ChatWidgetGf.resolve_gf_target(file_path .. ":2", 1)
-            assert.equal(file_path, abs_path)
+            assert_same_path(file_path, abs_path)
             assert.equal(2, target_line)
             assert.is_nil(target_col)
         end)
@@ -292,7 +302,7 @@ describe("agentic.ui.chat_widget_gf", function()
 
                 -- Cursor sits on the unresolvable (nearest) candidate.
                 local abs_path = ChatWidgetGf.resolve_gf_target(line_text, 2)
-                assert.equal(real_path, abs_path)
+                assert_same_path(real_path, abs_path)
             end
         )
 
@@ -315,7 +325,7 @@ describe("agentic.ui.chat_widget_gf", function()
 
                 local abs_path =
                     ChatWidgetGf.resolve_gf_target(line_text, cursor_col)
-                assert.equal(file_b, abs_path)
+                assert_same_path(file_b, abs_path)
             end
         )
 
@@ -332,7 +342,7 @@ describe("agentic.ui.chat_widget_gf", function()
 
                 -- Column 1 is the leading "-" bullet, not the path.
                 local abs_path = ChatWidgetGf.resolve_gf_target(line_text, 1)
-                assert.equal(file_path, abs_path)
+                assert_same_path(file_path, abs_path)
 
                 vim.api.nvim_buf_delete(list_bufnr, { force = true })
             end
@@ -354,7 +364,7 @@ describe("agentic.ui.chat_widget_gf", function()
                 -- Cursor on the leading icon decoration, not the path.
                 local abs_path, target_line, target_col =
                     ChatWidgetGf.resolve_gf_target(line_text, 1)
-                assert.equal(file_path, abs_path)
+                assert_same_path(file_path, abs_path)
                 assert.equal(3, target_line)
                 assert.equal(1, target_col)
             end
@@ -381,7 +391,7 @@ describe("agentic.ui.chat_widget_gf", function()
                 -- Cursor on the icon's first byte.
                 local abs_path, target_line, target_col =
                     ChatWidgetGf.resolve_gf_target(line_text, 1)
-                assert.equal(file_path, abs_path)
+                assert_same_path(file_path, abs_path)
                 assert.equal(3, target_line)
                 assert.equal(1, target_col)
             end
@@ -418,7 +428,7 @@ describe("agentic.ui.chat_widget_gf", function()
 
             local abs_path =
                 ChatWidgetGf.resolve_gf_target(line_text, cursor_col)
-            assert.equal(file_path, abs_path)
+            assert_same_path(file_path, abs_path)
         end)
 
         it(
@@ -430,7 +440,7 @@ describe("agentic.ui.chat_widget_gf", function()
 
                 local abs_path =
                     ChatWidgetGf.resolve_gf_target(line_text, cursor_col)
-                assert.equal(file_path, abs_path)
+                assert_same_path(file_path, abs_path)
             end
         )
 
@@ -442,12 +452,12 @@ describe("agentic.ui.chat_widget_gf", function()
             local cursor_on_a = must_find(line_text, file_a)
             local abs_path_a =
                 ChatWidgetGf.resolve_gf_target(line_text, cursor_on_a)
-            assert.equal(file_a, abs_path_a)
+            assert_same_path(file_a, abs_path_a)
 
             local cursor_on_b = must_find(line_text, file_b)
             local abs_path_b =
                 ChatWidgetGf.resolve_gf_target(line_text, cursor_on_b)
-            assert.equal(file_b, abs_path_b)
+            assert_same_path(file_b, abs_path_b)
         end)
 
         it(
@@ -475,7 +485,7 @@ describe("agentic.ui.chat_widget_gf", function()
                 vim.cmd("cd " .. vim.fn.fnameescape(original_cwd))
 
                 assert.is_true(ok)
-                assert.equal(makefile_path, abs_path)
+                assert_same_path(makefile_path, abs_path)
             end
         )
 
@@ -587,7 +597,10 @@ describe("agentic.ui.chat_widget_gf", function()
                 local current_win = vim.api.nvim_get_current_win()
                 local current_buf = vim.api.nvim_get_current_buf()
                 assert.equal(original_winid, current_win)
-                assert.equal(file_path, vim.api.nvim_buf_get_name(current_buf))
+                assert_same_path(
+                    file_path,
+                    vim.api.nvim_buf_get_name(current_buf)
+                )
                 assert.same({ 3, 0 }, vim.api.nvim_win_get_cursor(current_win))
             end
         )
@@ -642,7 +655,10 @@ describe("agentic.ui.chat_widget_gf", function()
                 widget:_goto_file_under_cursor()
 
                 local current_buf = vim.api.nvim_get_current_buf()
-                assert.equal(file_path, vim.api.nvim_buf_get_name(current_buf))
+                assert_same_path(
+                    file_path,
+                    vim.api.nvim_buf_get_name(current_buf)
+                )
                 assert.is_not.equal(
                     widget.win_nrs.chat,
                     vim.api.nvim_get_current_win()
