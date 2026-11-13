@@ -1106,6 +1106,26 @@ describe("agentic.ui.MessageWriter", function()
             }, vim.list_slice(lines, 1, 5))
         end)
 
+        it("wraps non-execute tool output in a text code fence", function()
+            writer:write_tool_call_block({
+                tool_call_id = "text-output",
+                status = "completed",
+                kind = "fetch",
+                argument = "https://example.com",
+                body = { "# Not a heading", "- not a list" },
+            })
+
+            local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+            assert.same({
+                " fetch(https://example.com) ",
+                "````text",
+                "# Not a heading",
+                "- not a list",
+                "````",
+                "",
+            }, vim.list_slice(lines, 1, 6))
+        end)
+
         it("shows multiline execute arguments in the body", function()
             writer:write_tool_call_block({
                 tool_call_id = "heredoc-exec",

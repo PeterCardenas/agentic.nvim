@@ -1156,12 +1156,13 @@ function MessageWriter:_prepare_block_lines(tool_call_block)
                 tool_call_block.body,
                 ToolCallBody.get_max_display_lines()
             )
-            if kind == "execute" and #display_body > 0 then
-                table.insert(lines, "````console")
+            if #display_body > 0 then
+                -- Only execute output is terminal output; fence everything
+                -- else as plain text so tool payloads never render as markdown.
+                local fence_lang = kind == "execute" and "console" or "text"
+                table.insert(lines, "````" .. fence_lang)
                 vim.list_extend(lines, display_body)
                 table.insert(lines, "````")
-            else
-                vim.list_extend(lines, display_body)
             end
         end
     end
