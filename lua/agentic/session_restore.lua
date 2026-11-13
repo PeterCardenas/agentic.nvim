@@ -141,6 +141,10 @@ end
 local function create_session_previewer(fixed_session_id, sessions_folder)
     --- @diagnostic disable-next-line: unresolved-require
     local builtin = require("fzf-lua.previewer.builtin")
+    --- @class agentic.SessionRestorePreviewer: fzf-lua.previewer.Builtin, {}
+    --- @field super fzf-lua.previewer.Builtin
+    --- @field win? { update_preview_title?: fun(self: fzf-lua.Win, title: string) }
+    --- @type agentic.SessionRestorePreviewer
     local previewer = builtin.base:extend()
 
     --- @param buf integer
@@ -203,7 +207,9 @@ local function create_session_previewer(fixed_session_id, sessions_folder)
                 "_Unable to determine session id_",
             })
             self:set_preview_buf(buf)
-            self.win:update_preview_title("Session preview")
+            if self.win and self.win.update_preview_title then
+                self.win:update_preview_title("Session preview")
+            end
             return
         end
 

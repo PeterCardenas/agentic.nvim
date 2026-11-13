@@ -83,6 +83,10 @@ end
 local function create_config_option_previewer(options_by_id)
     --- @diagnostic disable-next-line: unresolved-require
     local builtin = require("fzf-lua.previewer.builtin")
+    --- @class agentic.acp.ConfigOptionPreviewer: fzf-lua.previewer.Builtin, {}
+    --- @field super fzf-lua.previewer.Builtin
+    --- @field win? { update_preview_title?: fun(self: fzf-lua.Win, title: string) }
+    --- @type agentic.acp.ConfigOptionPreviewer
     local previewer = builtin.base:extend()
 
     function previewer:new(o, opts, fzf_win)
