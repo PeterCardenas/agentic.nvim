@@ -151,6 +151,43 @@ describe("WidgetLayout", function()
             end
         )
 
+        it(
+            "resets smoothscroll offset when a scrolled prompt fits after shrinking",
+            function()
+                bufnr = vim.api.nvim_create_buf(false, true)
+                winid = vim.api.nvim_open_win(bufnr, true, {
+                    relative = "editor",
+                    width = 20,
+                    height = 5,
+                    row = 0,
+                    col = 0,
+                })
+                vim.wo[winid].wrap = true
+                vim.wo[winid].smoothscroll = true
+                vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+                    string.rep("x", 200),
+                })
+                vim.api.nvim_win_call(winid, function()
+                    vim.fn.winrestview({
+                        lnum = 1,
+                        col = 199,
+                        topline = 1,
+                        skipcol = 100,
+                    })
+                end)
+
+                vim.api.nvim_buf_set_text(bufnr, 0, 140, 0, 200, {})
+                WidgetLayout.resize_input({ input = winid }, "left", 10)
+
+                local view = vim.api.nvim_win_call(winid, function()
+                    return vim.fn.winsaveview()
+                end)
+                assert.equal(8, vim.api.nvim_win_get_height(winid))
+                assert.equal(1, view.topline)
+                assert.equal(0, view.skipcol)
+            end
+        )
+
         it("caps prompt height at sixty percent of Vim height", function()
             local max_height = WidgetLayout.calculate_input_max_height(3)
             local expected = math.max(3, math.floor(vim.o.lines * 0.6))

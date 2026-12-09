@@ -596,6 +596,70 @@ describe("agentic.ui.ChatWidget", function()
 
                 assert.equal(3, vim.api.nvim_win_get_height(input_win))
             end)
+
+            it("input resizes when its width changes", function()
+                widget:show()
+
+                --- @type integer
+                local input_win = assert.not_nil(widget.win_nrs.input)
+                --- @type integer
+                local chat_win = assert.not_nil(widget.win_nrs.chat)
+                local width = vim.api.nvim_win_get_width(input_win)
+
+                fill_buffer(
+                    widget,
+                    "input",
+                    { string.rep("x", math.floor(width * 3)) }
+                )
+                vim.api.nvim_exec_autocmds("TextChanged", {
+                    buffer = widget.buf_nrs.input,
+                    modeline = false,
+                })
+                local initial_height = vim.api.nvim_win_get_height(input_win)
+
+                vim.api.nvim_win_set_width(chat_win, math.floor(width / 2))
+                -- Neovim only checks for WinResized in its main loop
+                vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
+
+                local text_height = vim.api.nvim_win_text_height(input_win, {
+                    start_row = 0,
+                }).all
+                assert.is_true(text_height + 1 > initial_height)
+                assert.equal(
+                    math.min(
+                        text_height + 1,
+                        WidgetLayout.calculate_input_max_height(3)
+                    ),
+                    vim.api.nvim_win_get_height(input_win)
+                )
+            end)
+
+            it("input re-caps its height when Vim is resized", function()
+                widget:show()
+
+                --- @type integer
+                local input_win = assert.not_nil(widget.win_nrs.input)
+                local width = vim.api.nvim_win_get_width(input_win)
+                local original_lines = vim.o.lines
+
+                fill_buffer(
+                    widget,
+                    "input",
+                    { string.rep("x", math.floor(width * 30)) }
+                )
+                vim.api.nvim_exec_autocmds("TextChanged", {
+                    buffer = widget.buf_nrs.input,
+                    modeline = false,
+                })
+
+                vim.o.lines = original_lines * 2
+                vim.api.nvim_exec_autocmds("VimResized", { modeline = false })
+                local resized_height = vim.api.nvim_win_get_height(input_win)
+                local resized_max = WidgetLayout.calculate_input_max_height(3)
+                vim.o.lines = original_lines
+
+                assert.equal(resized_max, resized_height)
+            end)
         end)
     end
 

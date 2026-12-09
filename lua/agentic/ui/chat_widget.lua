@@ -97,6 +97,7 @@ local CYCLE_ORDER = { "chat", "todos", "code", "files", "diagnostics", "input" }
 --- @field _maximize_state? agentic.ui.ChatWidget.MaximizeState
 --- @field _fallback_terminal_bufnr? integer
 --- @field _fallback_terminal_bufhidden? string
+--- @field _input_resize_augroup integer
 --- @field _hide_if_primary_window_closed fun(self: agentic.ui.ChatWidget)
 --- @field _schedule_hide_if_primary_window_closed fun(self: agentic.ui.ChatWidget)
 --- @field _is_owner_tab fun(self: agentic.ui.ChatWidget): boolean
@@ -326,6 +327,8 @@ function ChatWidget:destroy()
         keep_widget = false,
     })
 
+    vim.api.nvim_del_augroup_by_id(self._input_resize_augroup)
+
     for name, bufnr in pairs(self.buf_nrs) do
         self.buf_nrs[name] = nil
         local ok = pcall(vim.api.nvim_buf_delete, bufnr, { force = true })
@@ -475,14 +478,33 @@ function ChatWidget:_initialize()
 end
 
 function ChatWidget:_bind_input_resize_events()
+    local input_bufnr = self.buf_nrs.input
+    self._input_resize_augroup = vim.api.nvim_create_augroup(
+        "AgenticInputResize_" .. input_bufnr,
+        { clear = true }
+    )
+
     for _, event in ipairs({ "TextChanged", "TextChangedI" }) do
         vim.api.nvim_create_autocmd(event, {
-            buffer = self.buf_nrs.input,
+            group = self._input_resize_augroup,
+            buffer = input_bufnr,
             callback = function()
                 self:_resize_input_window()
             end,
         })
     end
+
+    -- Width changes rewrap the prompt and Vim height changes move the height
+    -- cap; winfixheight stops Neovim from adjusting the prompt on its own.
+    vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
+        group = self._input_resize_augroup,
+        callback = function()
+            local input_winid = self.win_nrs.input
+            if input_winid and vim.api.nvim_win_is_valid(input_winid) then
+                self:_resize_input_window()
+            end
+        end,
+    })
 end
 
 --- Cycle through widget windows using CYCLE_ORDER

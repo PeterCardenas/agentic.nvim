@@ -113,6 +113,22 @@ local function resize_dynamic_window_height(
     local height =
         calculate_dynamic_height(winid, max_height, position, min_height)
     vim.api.nvim_win_set_config(winid, { height = height })
+
+    -- Growing a window keeps its smoothscroll offset, which would hide the top
+    -- of wrapped text that now fits completely.
+    vim.api.nvim_win_call(winid, function()
+        local view = vim.fn.winsaveview()
+        if view.skipcol == 0 and view.topline == 1 then
+            return
+        end
+
+        local text_height = vim.api.nvim_win_text_height(winid, {}).all
+        -- Window height includes the winbar header row; compare text rows.
+        local text_area_height = vim.fn.getwininfo(winid)[1].height
+        if text_height <= text_area_height then
+            vim.fn.winrestview({ topline = 1, skipcol = 0 })
+        end
+    end)
 end
 
 --- @param window_name agentic.ui.ChatWidget.PanelNames
