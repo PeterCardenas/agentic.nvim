@@ -151,6 +151,76 @@ describe("WidgetLayout", function()
             end
         )
 
+        for _, case in ipairs({
+            { name = "without linebreak", linebreak = false },
+            { name = "with linebreak", linebreak = true },
+        }) do
+            it(
+                "reserves the insert cursor row after an exactly full line "
+                    .. case.name,
+                function()
+                    bufnr = vim.api.nvim_create_buf(false, true)
+                    winid = vim.api.nvim_open_win(bufnr, true, {
+                        relative = "editor",
+                        width = 20,
+                        height = 5,
+                        row = 0,
+                        col = 0,
+                    })
+                    vim.wo[winid].wrap = true
+                    vim.wo[winid].linebreak = case.linebreak
+                    vim.wo[winid].smoothscroll = true
+                    -- Three exactly full rows of 20 cells each
+                    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+                        string.rep("word ", 12),
+                    })
+                    -- startinsert allows the cursor after the last character
+                    vim.cmd("startinsert")
+                    vim.api.nvim_win_set_cursor(winid, { 1, 60 })
+
+                    WidgetLayout.resize_input({ input = winid }, "left", 10)
+                    local insert_height = vim.api.nvim_win_get_height(winid)
+
+                    vim.cmd("stopinsert")
+                    vim.api.nvim_win_set_cursor(winid, { 1, 59 })
+                    WidgetLayout.resize_input({ input = winid }, "left", 10)
+                    local normal_height = vim.api.nvim_win_get_height(winid)
+
+                    -- 3 text rows + cursor row + padding
+                    assert.equal(5, insert_height)
+                    assert.equal(4, normal_height)
+                end
+            )
+        end
+
+        it(
+            "does not reserve a cursor row when the last row has space",
+            function()
+                bufnr = vim.api.nvim_create_buf(false, true)
+                winid = vim.api.nvim_open_win(bufnr, true, {
+                    relative = "editor",
+                    width = 20,
+                    height = 5,
+                    row = 0,
+                    col = 0,
+                })
+                vim.wo[winid].wrap = true
+                vim.wo[winid].linebreak = true
+                -- linebreak moves "word" to row 2, leaving row 2 partly empty
+                vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+                    string.rep("x", 18) .. " word",
+                })
+                vim.cmd("startinsert")
+                vim.api.nvim_win_set_cursor(winid, { 1, 23 })
+
+                WidgetLayout.resize_input({ input = winid }, "left", 10)
+                local insert_height = vim.api.nvim_win_get_height(winid)
+                vim.cmd("stopinsert")
+
+                assert.equal(3, insert_height)
+            end
+        )
+
         it(
             "resets smoothscroll offset when a scrolled prompt fits after shrinking",
             function()

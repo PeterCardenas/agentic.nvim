@@ -98,6 +98,7 @@ local CYCLE_ORDER = { "chat", "todos", "code", "files", "diagnostics", "input" }
 --- @field _fallback_terminal_bufnr? integer
 --- @field _fallback_terminal_bufhidden? string
 --- @field _input_resize_augroup integer
+--- @field _last_input_resize_key? string
 --- @field _hide_if_primary_window_closed fun(self: agentic.ui.ChatWidget)
 --- @field _schedule_hide_if_primary_window_closed fun(self: agentic.ui.ChatWidget)
 --- @field _is_owner_tab fun(self: agentic.ui.ChatWidget): boolean
@@ -452,9 +453,35 @@ function ChatWidget:_schedule_hide_if_primary_window_closed()
     end)
 end
 
+--- @param winid integer
+--- @return string
+local function get_input_resize_key(winid)
+    local cursor = vim.api.nvim_win_get_cursor(winid)
+    return table.concat({
+        vim.api.nvim_buf_get_changedtick(vim.api.nvim_win_get_buf(winid)),
+        cursor[1],
+        cursor[2],
+        vim.api.nvim_win_get_width(winid),
+        vim.api.nvim_win_get_height(winid),
+        vim.o.lines,
+    }, ":")
+end
+
 function ChatWidget:_resize_input_window()
+    local winid = self.win_nrs.input
+    if not winid or not vim.api.nvim_win_is_valid(winid) then
+        return
+    end
+
+    -- TextChangedI and CursorMovedI both fire on every keystroke; skip the
+    -- second resize since measuring a long wrapped prompt is not free.
+    if get_input_resize_key(winid) == self._last_input_resize_key then
+        return
+    end
+
     local max_height = WidgetLayout.calculate_input_max_height(3)
     WidgetLayout.resize_input(self.win_nrs, self.current_position, max_height)
+    self._last_input_resize_key = get_input_resize_key(winid)
 end
 
 function ChatWidget:_initialize()
@@ -484,25 +511,25 @@ function ChatWidget:_bind_input_resize_events()
         { clear = true }
     )
 
-    for _, event in ipairs({ "TextChanged", "TextChangedI" }) do
-        vim.api.nvim_create_autocmd(event, {
+    -- The cursor needs an extra row after an exactly full line in insert mode,
+    -- so also resize when it moves there (e.g. <End>) or leaves insert mode.
+    vim.api.nvim_create_autocmd(
+        { "TextChanged", "TextChangedI", "CursorMovedI", "InsertLeave" },
+        {
             group = self._input_resize_augroup,
             buffer = input_bufnr,
             callback = function()
                 self:_resize_input_window()
             end,
-        })
-    end
+        }
+    )
 
     -- Width changes rewrap the prompt and Vim height changes move the height
     -- cap; winfixheight stops Neovim from adjusting the prompt on its own.
     vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
         group = self._input_resize_augroup,
         callback = function()
-            local input_winid = self.win_nrs.input
-            if input_winid and vim.api.nvim_win_is_valid(input_winid) then
-                self:_resize_input_window()
-            end
+            self:_resize_input_window()
         end,
     })
 end

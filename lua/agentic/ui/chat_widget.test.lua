@@ -597,6 +597,76 @@ describe("agentic.ui.ChatWidget", function()
                 assert.equal(3, vim.api.nvim_win_get_height(input_win))
             end)
 
+            it(
+                "input reserves the cursor row when moving to an exactly full line end",
+                function()
+                    widget:show()
+
+                    --- @type integer
+                    local input_win = assert.not_nil(widget.win_nrs.input)
+                    local width = vim.api.nvim_win_get_width(input_win)
+                    local line = string.rep("x", math.floor(width * 2))
+
+                    fill_buffer(widget, "input", { line })
+                    vim.api.nvim_exec_autocmds("TextChanged", {
+                        buffer = widget.buf_nrs.input,
+                        modeline = false,
+                    })
+                    local text_only_height =
+                        vim.api.nvim_win_get_height(input_win)
+
+                    vim.api.nvim_set_current_win(input_win)
+                    -- startinsert allows the cursor after the last character
+                    vim.cmd("startinsert")
+                    vim.api.nvim_win_set_cursor(input_win, { 1, #line })
+                    vim.api.nvim_exec_autocmds("CursorMovedI", {
+                        buffer = widget.buf_nrs.input,
+                        modeline = false,
+                    })
+                    local cursor_row_height =
+                        vim.api.nvim_win_get_height(input_win)
+                    vim.cmd("stopinsert")
+                    vim.api.nvim_win_set_cursor(input_win, { 1, #line - 1 })
+                    vim.api.nvim_exec_autocmds("InsertLeave", {
+                        buffer = widget.buf_nrs.input,
+                        modeline = false,
+                    })
+                    local after_leave_height =
+                        vim.api.nvim_win_get_height(input_win)
+
+                    assert.equal(text_only_height + 1, cursor_row_height)
+                    assert.equal(text_only_height, after_leave_height)
+                end
+            )
+
+            it(
+                "input skips resizing when nothing it depends on changed",
+                function()
+                    widget:show()
+                    local resize_spy = spy.on(WidgetLayout, "resize_input")
+
+                    fill_buffer(widget, "input", { "hello" })
+                    for _, event in ipairs({ "TextChangedI", "CursorMovedI" }) do
+                        vim.api.nvim_exec_autocmds(event, {
+                            buffer = widget.buf_nrs.input,
+                            modeline = false,
+                        })
+                    end
+                    local calls_for_one_keystroke = resize_spy.call_count
+
+                    fill_buffer(widget, "input", { "hello world" })
+                    vim.api.nvim_exec_autocmds("TextChangedI", {
+                        buffer = widget.buf_nrs.input,
+                        modeline = false,
+                    })
+                    local calls_after_edit = resize_spy.call_count
+                    resize_spy:revert()
+
+                    assert.equal(1, calls_for_one_keystroke)
+                    assert.equal(2, calls_after_edit)
+                end
+            )
+
             it("input resizes when its width changes", function()
                 widget:show()
 

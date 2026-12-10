@@ -79,21 +79,43 @@ local function get_dynamic_window_padding(position)
     return position == "bottom" and 2 or 1
 end
 
+--- Returns 1 when the cursor sits after the last character of its line (as in
+--- insert mode) and that character exactly fills its screen row: the cursor
+--- then needs a screen row that nvim_win_text_height() does not count.
 --- @param winid integer
---- @param max_height integer
---- @param position agentic.UserConfig.Windows.Position
---- @param min_height integer
 --- @return integer
-local function calculate_dynamic_height(winid, max_height, position, min_height)
-    max_height = math.max(min_height, max_height)
+local function get_cursor_overflow_rows(winid)
+    local cursor = vim.api.nvim_win_get_cursor(winid)
+    local row = cursor[1] - 1
+    local bufnr = vim.api.nvim_win_get_buf(winid)
+    local line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, true)[1]
+    if line == "" or cursor[2] < #line then
+        return 0
+    end
 
-    local text_height = vim.api.nvim_win_text_height(winid, {
-        start_row = 0,
-        start_vcol = 0,
+    local wininfo = vim.fn.getwininfo(winid)[1]
+    local text_width = wininfo.width - wininfo.textoff
+    -- Display width scans the whole line, so skip it for plain ASCII where it
+    -- equals the byte length; this runs on every keystroke while typing.
+    local line_width = line:find("[\t\128-\255]")
+            and vim.fn.virtcol({ cursor[1], "$" }, false, winid) - 1
+        or #line
+    if line_width < text_width then
+        return 0
+    end
+
+    -- start_vcol is rounded down to the start of its screen row, so measuring
+    -- from one full row before the end spans a single row only when the last
+    -- row is exactly full (linebreak rows can be shorter than text_width).
+    -- Narrower continuation rows ('breakindent', 'showbreak') can only make
+    -- this miss, which falls back to Neovim scrolling by one row.
+    local last_rows = vim.api.nvim_win_text_height(winid, {
+        start_row = row,
+        end_row = row,
+        start_vcol = line_width - text_width,
     }).all
-    local padding = get_dynamic_window_padding(position)
 
-    return math.min(math.max(text_height + padding, min_height), max_height)
+    return last_rows == 1 and 1 or 0
 end
 
 --- @param winid integer|nil
@@ -110,22 +132,37 @@ local function resize_dynamic_window_height(
         return
     end
 
+    max_height = math.max(min_height, max_height)
+    local padding = get_dynamic_window_padding(position)
+    -- Stop measuring once the cap is exceeded: long pasted prompts would
+    -- otherwise rewrap every line on each keystroke.
+    local content_height = vim.api.nvim_win_text_height(winid, {
+        max_height = math.max(1, max_height - padding + 1),
+    }).all
+
+    -- The cursor row only matters when it can change the clamped height.
+    local unclamped_height = content_height + padding
+    if unclamped_height >= min_height and unclamped_height < max_height then
+        content_height = content_height + get_cursor_overflow_rows(winid)
+    end
+
     local height =
-        calculate_dynamic_height(winid, max_height, position, min_height)
-    vim.api.nvim_win_set_config(winid, { height = height })
+        math.min(math.max(content_height + padding, min_height), max_height)
+    if height ~= vim.api.nvim_win_get_height(winid) then
+        vim.api.nvim_win_set_config(winid, { height = height })
+    end
+
+    -- Window height includes the winbar header row; compare text rows.
+    local winbar_height = vim.wo[winid].winbar ~= "" and 1 or 0
+    if content_height > height - winbar_height then
+        return
+    end
 
     -- Growing a window keeps its smoothscroll offset, which would hide the top
     -- of wrapped text that now fits completely.
     vim.api.nvim_win_call(winid, function()
         local view = vim.fn.winsaveview()
-        if view.skipcol == 0 and view.topline == 1 then
-            return
-        end
-
-        local text_height = vim.api.nvim_win_text_height(winid, {}).all
-        -- Window height includes the winbar header row; compare text rows.
-        local text_area_height = vim.fn.getwininfo(winid)[1].height
-        if text_height <= text_area_height then
+        if view.skipcol ~= 0 or view.topline ~= 1 then
             vim.fn.winrestview({ topline = 1, skipcol = 0 })
         end
     end)
