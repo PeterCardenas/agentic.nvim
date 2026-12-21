@@ -177,10 +177,28 @@ end
 --- @field _pending_newline? boolean
 --- @field _chat_folds? agentic.ui.ChatFolds
 --- @field _cmdline_leave_scroll_pending? boolean
+--- @field _cmdline_deferred_cursor_line? integer Chat cursor when scrolling was deferred
 --- @field _highlight_generations table<string, integer>
 --- @field _scroll_input_ns integer
+--- @field _view_augroup integer
+--- @field _awaiting_show boolean The chat left its windows and was not shown again
+--- @field _guessed_winids table<integer, true> Windows the chat entered with a cursor Neovim guessed
+--- @field _last_view? agentic.ui.MessageWriter.RecordedView
+--- @field _window_sizes table<integer, string> Last seen chat window sizes
 local MessageWriter = {}
 MessageWriter.__index = MessageWriter
+
+--- Last view of the chat window, restored when the chat is shown again.
+--- @class agentic.ui.MessageWriter.RecordedView
+--- @field view table<string, integer|nil>
+--- @field following boolean
+
+--- Size of the text area, which excludes the winbar row.
+--- @param winid integer
+--- @return string size
+local function get_window_size_key(winid)
+    return vim.api.nvim_win_get_width(winid) .. "x" .. vim.fn.winheight(winid)
+end
 
 --- @return boolean
 local function is_cmdline_active()
@@ -252,6 +270,13 @@ function MessageWriter:new(bufnr)
         _scroll_input_ns = vim.api.nvim_create_namespace(
             "agentic_auto_scroll_input_" .. bufnr
         ),
+        _view_augroup = vim.api.nvim_create_augroup(
+            "AgenticChatView_" .. bufnr,
+            { clear = true }
+        ),
+        _window_sizes = {},
+        _awaiting_show = true,
+        _guessed_winids = {},
     }, self)
 
     vim.on_key(function(_, typed)
@@ -265,11 +290,48 @@ function MessageWriter:new(bufnr)
         end
     end, instance._scroll_input_ns)
 
+    -- Neovim keeps only the cursor visible when a window is resized, which
+    -- can leave blank rows below the chat end or hide its last rows.
+    vim.api.nvim_create_autocmd("WinResized", {
+        group = instance._view_augroup,
+        callback = function()
+            instance:_repin_resized_windows()
+        end,
+    })
+
+    -- Neovim guesses the cursor of a window the chat enters from the buffer's
+    -- window history, which can be far above the end. Record the view while
+    -- the chat is displayed so showing it again can restore that instead.
+    vim.api.nvim_create_autocmd("WinScrolled", {
+        group = instance._view_augroup,
+        callback = function()
+            instance:_record_view()
+        end,
+    })
+    vim.api.nvim_create_autocmd("BufWinLeave", {
+        group = instance._view_augroup,
+        buffer = bufnr,
+        callback = function()
+            instance:_record_view()
+            instance._awaiting_show = true
+        end,
+    })
+    -- Restoring a maximized layout puts the chat back into a window while
+    -- another window still shows it, so BufWinLeave never fires.
+    vim.api.nvim_create_autocmd("BufWinEnter", {
+        group = instance._view_augroup,
+        buffer = bufnr,
+        callback = function()
+            instance:_mark_window_guessed(vim.api.nvim_get_current_win())
+        end,
+    })
+
     vim.api.nvim_create_autocmd("BufWipeout", {
         buffer = bufnr,
         once = true,
         callback = function()
             vim.on_key(nil, instance._scroll_input_ns)
+            pcall(vim.api.nvim_del_augroup_by_id, instance._view_augroup)
         end,
     })
 
@@ -615,12 +677,18 @@ end
 --- @param bufnr integer
 --- @return boolean
 function MessageWriter:_check_auto_scroll(bufnr)
-    local _ = self
     local wins = vim.fn.win_findbuf(bufnr)
     if #wins == 0 then
         return true
     end
-    local winid = wins[1]
+
+    return self:_is_window_following(wins[1])
+end
+
+--- Whether the window shows the chat end or its cursor is close to it.
+--- @param winid integer
+--- @return boolean
+function MessageWriter:_is_window_following(winid)
     local threshold = Config.auto_scroll and Config.auto_scroll.threshold
 
     if threshold == nil or threshold <= 0 then
@@ -632,10 +700,129 @@ function MessageWriter:_check_auto_scroll(bufnr)
     end
 
     local cursor_line = vim.api.nvim_win_get_cursor(winid)[1]
-    local total_lines = vim.api.nvim_buf_line_count(bufnr)
+    -- Appends deferred while the command line is open move the end away
+    -- from a cursor that was following it.
+    if cursor_line == self._cmdline_deferred_cursor_line then
+        return true
+    end
+
+    local total_lines = vim.api.nvim_buf_line_count(self.bufnr)
     local distance_from_bottom = total_lines - cursor_line
 
     return distance_from_bottom <= threshold
+end
+
+--- Set the chat view after the chat entered a window: restore the recorded
+--- view, or pin the end when the chat was following it.
+--- @param winid integer
+function MessageWriter:on_window_shown(winid)
+    if not vim.api.nvim_win_is_valid(winid) then
+        return
+    end
+
+    if not self._awaiting_show and not self._guessed_winids[winid] then
+        return
+    end
+
+    self._awaiting_show = false
+    self._guessed_winids[winid] = nil
+    self._window_sizes[winid] = get_window_size_key(winid)
+
+    local last_view = self._last_view
+    if last_view and not last_view.following then
+        vim.api.nvim_win_call(winid, function()
+            vim.fn.winrestview(last_view.view)
+        end)
+        self:_record_view()
+        return
+    end
+
+    BufHelpers.scroll_window_to_bottom(winid)
+    self:_record_view()
+
+    -- The chat header winbar is set on the next tick and takes a text row
+    -- without triggering WinResized.
+    vim.schedule(function()
+        if
+            vim.api.nvim_win_is_valid(winid)
+            and vim.api.nvim_win_get_buf(winid) == self.bufnr
+        then
+            self:_repin_resized_windows()
+        end
+    end)
+end
+
+--- Whether the window followed the end before the current relayout. A window
+--- that briefly gets tiny can have its cursor moved by smoothscroll before
+--- WinResized runs, so prefer the view recorded at the last WinScrolled.
+--- @param winid integer
+--- @return boolean
+function MessageWriter:_was_window_following(winid)
+    if self._last_view and not self._guessed_winids[winid] then
+        return self._last_view.following
+    end
+
+    return self:_is_window_following(winid)
+end
+
+--- @param winid integer
+function MessageWriter:_mark_window_guessed(winid)
+    --- @type table<integer, true>
+    local guessed_winids = { [winid] = true }
+    for guessed_winid, _ in pairs(self._guessed_winids) do
+        if vim.api.nvim_win_is_valid(guessed_winid) then
+            guessed_winids[guessed_winid] = true
+        end
+    end
+    self._guessed_winids = guessed_winids
+end
+
+function MessageWriter:_record_view()
+    -- Until the chat is shown again, its windows have a cursor Neovim
+    -- guessed, so keep the view recorded before them.
+    if self._awaiting_show then
+        return
+    end
+
+    --- @type integer|nil
+    local winid = nil
+    for _, candidate in ipairs(vim.fn.win_findbuf(self.bufnr)) do
+        if not winid and not self._guessed_winids[candidate] then
+            winid = candidate
+        end
+    end
+    if not winid then
+        return
+    end
+
+    --- @type agentic.ui.MessageWriter.RecordedView
+    local last_view = {
+        view = vim.api.nvim_win_call(winid, vim.fn.winsaveview),
+        following = self:_is_window_following(winid),
+    }
+    self._last_view = last_view
+end
+
+--- Re-pin chat windows whose text area changed size while following the
+--- end.
+function MessageWriter:_repin_resized_windows()
+    --- @type table<integer, string>
+    local window_sizes = {}
+
+    for _, winid in ipairs(vim.fn.win_findbuf(self.bufnr)) do
+        local size = get_window_size_key(winid)
+        window_sizes[winid] = size
+
+        if
+            self._window_sizes[winid] ~= size
+            and self:_was_window_following(winid)
+        then
+            BufHelpers.scroll_window_to_bottom(winid)
+        end
+    end
+
+    -- Rebuilt from the current windows so closed ones are dropped.
+    self._window_sizes = window_sizes
 end
 
 --- Immediately scroll to bottom if auto-scroll is active.
@@ -680,17 +867,29 @@ function MessageWriter:_defer_scroll_until_cmdline_leave(bufnr)
 
     self._cmdline_leave_scroll_pending = true
 
+    -- Keys typed on the command line clear the sticky flag while the agent
+    -- keeps appending, so remember the cursor to tell whether the user moved.
+    local wins = vim.fn.win_findbuf(bufnr)
+    self._cmdline_deferred_cursor_line = wins[1]
+        and vim.api.nvim_win_get_cursor(wins[1])[1]
+
     vim.api.nvim_create_autocmd("CmdlineLeave", {
         once = true,
         callback = function()
-            self._cmdline_leave_scroll_pending = false
+            -- Neovim still reports command-line mode while CmdlineLeave runs,
+            -- so scrolling now would only defer again until the next leave.
+            vim.schedule(function()
+                self._cmdline_leave_scroll_pending = false
 
-            if not vim.api.nvim_buf_is_valid(bufnr) then
-                self._should_auto_scroll = nil
-                return
-            end
+                if not vim.api.nvim_buf_is_valid(bufnr) then
+                    self._cmdline_deferred_cursor_line = nil
+                    self._should_auto_scroll = nil
+                    return
+                end
 
-            self:_auto_scroll(bufnr)
+                self:_auto_scroll(bufnr)
+                self._cmdline_deferred_cursor_line = nil
+            end)
         end,
     })
 end

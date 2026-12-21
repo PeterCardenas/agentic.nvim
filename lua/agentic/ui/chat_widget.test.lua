@@ -946,6 +946,358 @@ describe("agentic.ui.ChatWidget", function()
         end)
     end)
 
+    describe("chat view pinning", function()
+        local MessageWriter
+        --- @type agentic.ui.ChatWidget
+        local widget
+        --- @type integer
+        local editor_winid
+        local original_position
+
+        --- Rows from the view's first visible row to the buffer end, which
+        --- includes virtual lines below the last line.
+        --- @param winid integer
+        --- @return integer rows
+        local function rows_from_view_top(winid)
+            local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+            return vim.api.nvim_win_text_height(winid, {
+                start_row = view.topline - 1,
+                start_vcol = view.skipcol,
+            }).all
+        end
+
+        --- Pinned means the buffer end is on screen and no further rows above
+        --- the view would still fit below the window top.
+        --- @param winid integer
+        local function assert_pinned_to_bottom(winid)
+            local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+            local height = vim.fn.winheight(winid)
+            local rows = rows_from_view_top(winid)
+            --- @type number
+            local fitting_rows_above = 0
+            if view.skipcol > 0 then
+                fitting_rows_above = math.min(height - rows, 1)
+            elseif view.topline > 1 then
+                local previous_line_rows = vim.api.nvim_win_text_height(winid, {
+                    start_row = view.topline - 2,
+                    end_row = view.topline - 2,
+                }).all
+                if rows + previous_line_rows <= height then
+                    fitting_rows_above = previous_line_rows
+                end
+            end
+            assert.same({
+                bottom_visible = true,
+                fitting_rows_above = 0,
+            }, {
+                bottom_visible = BufHelpers.is_window_bottom_visible(winid),
+                fitting_rows_above = math.max(0, fitting_rows_above),
+            })
+        end
+
+        before_each(function()
+            original_position = Config.windows.position
+            Config.windows.position = "right"
+            MessageWriter = require("agentic.ui.message_writer")
+            vim.cmd("tabnew")
+            editor_winid = vim.api.nvim_get_current_win()
+
+            widget = ChatWidget:new(
+                vim.api.nvim_get_current_tabpage(),
+                spy.new(function() end) --[[@as function]]
+            )
+            widget.message_writer = MessageWriter:new(widget.buf_nrs.chat)
+
+            -- Long wrapped paragraphs make the view depend on the width.
+            local lines = {}
+            for i = 1, 200 do
+                lines[i] = string.format("%d %s", i, string.rep("word ", 40))
+            end
+            fill_buffer(widget, "chat", lines)
+            widget:show({ focus_prompt = false })
+            BufHelpers.scroll_window_to_bottom(
+                assert.not_nil(widget.win_nrs.chat)
+            )
+        end)
+
+        after_each(function()
+            Config.windows.position = original_position
+            if widget then
+                pcall(function()
+                    widget:destroy()
+                end)
+            end
+            pcall(function()
+                vim.cmd("tabclose")
+            end)
+        end)
+
+        it("re-pins a following chat after it widens", function()
+            --- @type integer
+            local chat_winid = assert.not_nil(widget.win_nrs.chat)
+            assert_pinned_to_bottom(chat_winid)
+
+            vim.api.nvim_win_set_width(chat_winid, vim.o.columns - 10)
+            -- Neovim only checks for WinResized in its main loop
+            vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
+
+            assert_pinned_to_bottom(chat_winid)
+        end)
+
+        it("re-pins a following chat after it narrows", function()
+            --- @type integer
+            local chat_winid = assert.not_nil(widget.win_nrs.chat)
+            -- Virtual lines below the last line, like the status animation,
+            -- are not kept visible by Neovim's cursor-based scrolling.
+            local ns = vim.api.nvim_create_namespace("agentic_test_virt_lines")
+            vim.api.nvim_buf_set_extmark(widget.buf_nrs.chat, ns, 199, 0, {
+                virt_lines = { { { "" } }, { { "status" } }, { { "" } } },
+            })
+            BufHelpers.scroll_window_to_bottom(chat_winid)
+            assert_pinned_to_bottom(chat_winid)
+
+            vim.api.nvim_win_set_width(chat_winid, 20)
+            vim.cmd.redraw()
+            vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
+
+            assert_pinned_to_bottom(chat_winid)
+        end)
+
+        it("re-pins a shown chat when its header winbar takes a row", function()
+            -- One row per line, so whole-line pinning fills the window.
+            local lines = {}
+            for i = 1, 200 do
+                lines[i] = "line " .. i
+            end
+            fill_buffer(widget, "chat", lines)
+            widget:hide()
+
+            --- @type fun()[]
+            local scheduled = {}
+            local schedule_stub = spy.stub(vim, "schedule")
+            schedule_stub:invokes(function(fn)
+                table.insert(scheduled, fn)
+            end)
+
+            local ok, err = pcall(function()
+                widget:show({ focus_prompt = false })
+                --- @type integer
+                local chat_winid = assert.not_nil(widget.win_nrs.chat)
+                assert.equal("", vim.wo[chat_winid].winbar)
+                assert_pinned_to_bottom(chat_winid)
+
+                -- The header is rendered on the next tick, after the chat
+                -- was pinned, and a new winbar does not trigger WinResized.
+                vim.wo[chat_winid].winbar = "header"
+                for _, fn in ipairs(scheduled) do
+                    fn()
+                end
+
+                assert_pinned_to_bottom(chat_winid)
+            end)
+
+            schedule_stub:revert()
+            if not ok then
+                error(err)
+            end
+        end)
+
+        it(
+            "re-pins a following chat swapped back into the same window",
+            function()
+                --- @type integer
+                local chat_winid = assert.not_nil(widget.win_nrs.chat)
+                local other_bufnr = vim.api.nvim_create_buf(false, true)
+
+                -- Restoring a maximized layout can reuse the chat window for
+                -- another buffer before putting the chat back into it.
+                vim.wo[chat_winid].winfixbuf = false
+                vim.api.nvim_win_set_buf(chat_winid, other_bufnr)
+                local new_lines = {}
+                for i = 1, 30 do
+                    new_lines[i] = "streamed line " .. i
+                end
+                BufHelpers.with_modifiable(widget.buf_nrs.chat, function(b)
+                    vim.api.nvim_buf_set_lines(b, -1, -1, false, new_lines)
+                end)
+                vim.api.nvim_win_set_buf(chat_winid, widget.buf_nrs.chat)
+                widget:show({ focus_prompt = false })
+
+                assert.equal(chat_winid, widget.win_nrs.chat)
+                assert_pinned_to_bottom(chat_winid)
+                vim.api.nvim_buf_delete(other_bufnr, { force = true })
+            end
+        )
+
+        it(
+            "re-pins a following chat that re-enters a window while shown elsewhere",
+            function()
+                --- @type integer
+                local chat_winid = assert.not_nil(widget.win_nrs.chat)
+                local chat_bufnr = widget.buf_nrs.chat
+                local other_bufnr = vim.api.nvim_create_buf(false, true)
+
+                -- Restoring a maximized layout splits the chat window, so the
+                -- chat never leaves its last window while it gets another
+                -- buffer and then the chat back.
+                local split_winid = vim.api.nvim_open_win(chat_bufnr, false, {
+                    split = "below",
+                    win = chat_winid,
+                    noautocmd = true,
+                })
+                vim.wo[chat_winid].winfixbuf = false
+                vim.api.nvim_win_set_buf(chat_winid, other_bufnr)
+                BufHelpers.with_modifiable(chat_bufnr, function(b)
+                    vim.api.nvim_buf_set_lines(b, -1, -1, false, {
+                        "streamed line",
+                    })
+                end)
+                vim.api.nvim_win_set_buf(chat_winid, chat_bufnr)
+                -- Neovim picks the cursor from the buffer's window history.
+                vim.api.nvim_win_set_cursor(chat_winid, { 50, 0 })
+                vim.api.nvim_win_close(split_winid, true)
+                widget:show({ focus_prompt = false })
+
+                assert_pinned_to_bottom(chat_winid)
+                vim.api.nvim_buf_delete(other_bufnr, { force = true })
+            end
+        )
+
+        it(
+            "restores a scrolled-up chat that re-enters a window while shown elsewhere",
+            function()
+                --- @type integer
+                local chat_winid = assert.not_nil(widget.win_nrs.chat)
+                local chat_bufnr = widget.buf_nrs.chat
+                local other_bufnr = vim.api.nvim_create_buf(false, true)
+                vim.api.nvim_win_call(chat_winid, function()
+                    vim.fn.winrestview({ lnum = 50, topline = 48, skipcol = 0 })
+                end)
+                -- Neovim only checks for WinScrolled in its main loop
+                vim.api.nvim_exec_autocmds("WinScrolled", { modeline = false })
+
+                local split_winid = vim.api.nvim_open_win(chat_bufnr, false, {
+                    split = "below",
+                    win = chat_winid,
+                    noautocmd = true,
+                })
+                vim.wo[chat_winid].winfixbuf = false
+                vim.api.nvim_win_set_buf(chat_winid, other_bufnr)
+                vim.api.nvim_win_set_buf(chat_winid, chat_bufnr)
+                vim.api.nvim_win_set_cursor(chat_winid, { 150, 0 })
+                vim.api.nvim_win_close(split_winid, true)
+                widget:show({ focus_prompt = false })
+
+                local view =
+                    vim.api.nvim_win_call(chat_winid, vim.fn.winsaveview)
+                assert.same({ lnum = 50, topline = 48 }, {
+                    lnum = view.lnum,
+                    topline = view.topline,
+                })
+                vim.api.nvim_buf_delete(other_bufnr, { force = true })
+            end
+        )
+
+        it(
+            "re-pins a following chat after a relayout moved its cursor",
+            function()
+                --- @type integer
+                local chat_winid = assert.not_nil(widget.win_nrs.chat)
+                -- Neovim only checks for WinScrolled in its main loop
+                vim.api.nvim_exec_autocmds("WinScrolled", { modeline = false })
+
+                -- Smoothscroll moves the cursor onto a visible row when a
+                -- window briefly gets tiny, as while restoring a maximized
+                -- layout, before WinResized runs.
+                local width = vim.api.nvim_win_get_width(chat_winid)
+                vim.api.nvim_win_set_width(chat_winid, 1)
+                vim.api.nvim_win_set_cursor(chat_winid, { 180, 0 })
+                vim.api.nvim_win_set_width(chat_winid, width - 4)
+                vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
+
+                assert_pinned_to_bottom(chat_winid)
+            end
+        )
+
+        it("keeps a scrolled-up chat in place after a resize", function()
+            --- @type integer
+            local chat_winid = assert.not_nil(widget.win_nrs.chat)
+            vim.api.nvim_win_call(chat_winid, function()
+                vim.fn.winrestview({ lnum = 50, topline = 48, skipcol = 0 })
+            end)
+            vim.api.nvim_exec_autocmds("WinScrolled", { modeline = false })
+
+            vim.api.nvim_win_set_width(chat_winid, vim.o.columns - 10)
+            vim.api.nvim_exec_autocmds("WinResized", { modeline = false })
+
+            assert.equal(50, vim.api.nvim_win_get_cursor(chat_winid)[1])
+        end)
+
+        it("re-pins a following chat when it is shown again", function()
+            -- A window that once displayed the chat keeps a stale cursor for
+            -- it, which Neovim reuses when the chat opens from that window.
+            vim.api.nvim_set_current_win(editor_winid)
+            vim.api.nvim_win_set_buf(editor_winid, widget.buf_nrs.chat)
+            vim.api.nvim_win_set_cursor(editor_winid, { 1, 0 })
+            vim.cmd("enew")
+
+            widget:hide()
+            vim.api.nvim_set_current_win(editor_winid)
+            widget:show({ focus_prompt = false })
+
+            assert_pinned_to_bottom(assert.not_nil(widget.win_nrs.chat))
+        end)
+
+        it("restores a scrolled-up chat when it is shown again", function()
+            vim.api.nvim_win_call(
+                assert.not_nil(widget.win_nrs.chat),
+                function()
+                    vim.fn.winrestview({ lnum = 50, topline = 48, skipcol = 0 })
+                end
+            )
+            vim.api.nvim_set_current_win(editor_winid)
+            vim.api.nvim_win_set_buf(editor_winid, widget.buf_nrs.chat)
+            vim.api.nvim_win_set_cursor(editor_winid, { 1, 0 })
+            vim.cmd("enew")
+
+            widget:hide()
+            vim.api.nvim_set_current_win(editor_winid)
+            widget:show({ focus_prompt = false })
+
+            local view = vim.api.nvim_win_call(
+                assert.not_nil(widget.win_nrs.chat),
+                vim.fn.winsaveview
+            )
+            assert.equal(50, view.lnum)
+            assert.equal(48, view.topline)
+        end)
+
+        it(
+            "re-pins a chat hidden while scrolling waits for the command line",
+            function()
+                local writer = assert.not_nil(widget.message_writer)
+                local create_autocmd_stub =
+                    spy.stub(vim.api, "nvim_create_autocmd")
+                writer:_defer_scroll_until_cmdline_leave(widget.buf_nrs.chat)
+                create_autocmd_stub:revert()
+
+                -- The agent keeps appending while scrolling is deferred.
+                local new_lines = {}
+                for i = 1, 30 do
+                    new_lines[i] = "streamed line " .. i
+                end
+                BufHelpers.with_modifiable(widget.buf_nrs.chat, function(b)
+                    vim.api.nvim_buf_set_lines(b, -1, -1, false, new_lines)
+                end)
+
+                widget:hide()
+                widget:show({ focus_prompt = false })
+
+                assert_pinned_to_bottom(assert.not_nil(widget.win_nrs.chat))
+            end
+        )
+    end)
+
     describe("prompt navigation", function()
         local MessageWriter
         local tab_page_id

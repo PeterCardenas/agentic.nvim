@@ -178,6 +178,11 @@ function ChatWidget:show(opts)
     if self._on_after_show then
         self._on_after_show(self.win_nrs.chat)
     end
+
+    local chat_winid = self.win_nrs.chat
+    if self.message_writer and chat_winid then
+        self.message_writer:on_window_shown(chat_winid)
+    end
 end
 
 --- @param layouts agentic.UserConfig.Windows.Position[]|nil

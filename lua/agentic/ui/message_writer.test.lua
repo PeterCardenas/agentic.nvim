@@ -354,6 +354,148 @@ describe("agentic.ui.MessageWriter", function()
             win_gettype_stub:revert()
             get_mode_stub:revert()
         end)
+
+        it(
+            "scrolls after command line leaves even though CmdlineLeave runs in command-line mode",
+            function()
+                -- Neovim still reports mode "c" while CmdlineLeave runs.
+                local current_mode = "c"
+                local get_mode_stub = spy.stub(vim.api, "nvim_get_mode")
+                get_mode_stub:invokes(function()
+                    return { mode = current_mode }
+                end)
+
+                local win_gettype_stub = spy.stub(vim.fn, "win_gettype")
+                win_gettype_stub:returns("")
+
+                --- @type fun()[]
+                local leave_callbacks = {}
+                local create_autocmd_stub =
+                    spy.stub(vim.api, "nvim_create_autocmd")
+                create_autocmd_stub:invokes(function(_event, opts)
+                    table.insert(leave_callbacks, opts.callback)
+                    return 1
+                end)
+
+                --- @type fun()[]
+                local scheduled = {}
+                local schedule_stub = spy.stub(vim, "schedule")
+                schedule_stub:invokes(function(fn)
+                    table.insert(scheduled, fn)
+                end)
+
+                local ok, err = pcall(function()
+                    setup_buffer(50, 1)
+                    writer._should_auto_scroll = true
+
+                    writer:_auto_scroll(bufnr)
+                    assert.equal(1, #leave_callbacks)
+
+                    assert.not_nil(leave_callbacks[1])()
+                    current_mode = "n"
+                    while #scheduled > 0 do
+                        table.remove(scheduled, 1)()
+                    end
+
+                    assert.equal(50, vim.api.nvim_win_get_cursor(winid)[1])
+                    assert.is_false(writer._cmdline_leave_scroll_pending)
+                end)
+
+                schedule_stub:revert()
+                create_autocmd_stub:revert()
+                win_gettype_stub:revert()
+                get_mode_stub:revert()
+                if not ok then
+                    error(err)
+                end
+            end
+        )
+
+        for _, case in ipairs({
+            { name = "keeps following", moved_to = nil, expected = 80 },
+            { name = "stops following", moved_to = 20, expected = 20 },
+        }) do
+            it(
+                string.format(
+                    "%s after typing on the command line when the cursor %s",
+                    case.name,
+                    case.moved_to and "moved" or "stayed"
+                ),
+                function()
+                    local current_mode = "c"
+                    local get_mode_stub = spy.stub(vim.api, "nvim_get_mode")
+                    get_mode_stub:invokes(function()
+                        return { mode = current_mode }
+                    end)
+
+                    local win_gettype_stub = spy.stub(vim.fn, "win_gettype")
+                    win_gettype_stub:returns("")
+
+                    --- @type fun()[]
+                    local leave_callbacks = {}
+                    local create_autocmd_stub =
+                        spy.stub(vim.api, "nvim_create_autocmd")
+                    create_autocmd_stub:invokes(function(_event, opts)
+                        table.insert(leave_callbacks, opts.callback)
+                        return 1
+                    end)
+
+                    --- @type fun()[]
+                    local scheduled = {}
+                    local schedule_stub = spy.stub(vim, "schedule")
+                    schedule_stub:invokes(function(fn)
+                        table.insert(scheduled, fn)
+                    end)
+
+                    local ok, err = pcall(function()
+                        vim.api.nvim_win_set_height(winid, 10)
+                        setup_buffer(50, 50)
+                        writer:_auto_scroll(bufnr)
+                        assert.equal(1, #leave_callbacks)
+
+                        -- Keys typed on the command line reset the sticky
+                        -- flag while the agent keeps appending.
+                        writer._should_auto_scroll = nil
+                        local new_lines = {}
+                        for i = 1, 30 do
+                            new_lines[i] = "streamed line " .. i
+                        end
+                        vim.api.nvim_buf_set_lines(
+                            bufnr,
+                            -1,
+                            -1,
+                            false,
+                            new_lines
+                        )
+                        if case.moved_to then
+                            vim.api.nvim_win_set_cursor(
+                                winid,
+                                { case.moved_to, 0 }
+                            )
+                        end
+
+                        assert.not_nil(leave_callbacks[1])()
+                        current_mode = "n"
+                        while #scheduled > 0 do
+                            table.remove(scheduled, 1)()
+                        end
+
+                        assert.equal(
+                            case.expected,
+                            vim.api.nvim_win_get_cursor(winid)[1]
+                        )
+                    end)
+
+                    schedule_stub:revert()
+                    create_autocmd_stub:revert()
+                    win_gettype_stub:revert()
+                    get_mode_stub:revert()
+                    if not ok then
+                        error(err)
+                    end
+                end
+            )
+        end
     end)
 
     describe("_should_auto_scroll sticky field", function()
