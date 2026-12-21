@@ -101,6 +101,48 @@ describe("agentic.ui.StatusAnimation", function()
         end
     )
 
+    it("re-pins the bottom when stopping removes the spinner rows", function()
+        local lines = {}
+        for i = 1, 20 do
+            lines[i] = "line " .. i
+        end
+        vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+        animation:start("thinking")
+        BufHelpers.scroll_window_to_bottom(winid)
+
+        animation:stop()
+
+        local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+        local rows = vim.api.nvim_win_text_height(winid, {
+            start_row = view.topline - 1,
+            start_vcol = view.skipcol,
+        }).all
+        assert.same({ rows = 5, topline = 16 }, {
+            rows = rows,
+            topline = view.topline,
+        })
+    end)
+
+    it("keeps a scrolled-up view when stopping", function()
+        local lines = {}
+        for i = 1, 20 do
+            lines[i] = "line " .. i
+        end
+        vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+        animation:start("thinking")
+        vim.api.nvim_win_call(winid, function()
+            vim.fn.winrestview({ lnum = 3, topline = 1 })
+        end)
+
+        animation:stop()
+
+        local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+        assert.same({ lnum = 3, topline = 1 }, {
+            lnum = view.lnum,
+            topline = view.topline,
+        })
+    end)
+
     it("reanchors the spinner when the state is unchanged", function()
         local stop_spy = spy.on(StatusAnimation, "stop")
         local ns = vim.api.nvim_get_namespaces().agentic_animation

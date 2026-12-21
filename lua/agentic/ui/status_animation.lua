@@ -19,6 +19,21 @@ local Theme = require("agentic.theme")
 
 local NS_ANIMATION = vim.api.nvim_create_namespace("agentic_animation")
 
+--- Whether auto-scroll left the window at the end: the cursor sits on the
+--- last line and every row below it is visible.
+--- @param winid integer
+--- @return boolean
+local function is_pinned_to_bottom(winid)
+    if not vim.api.nvim_win_is_valid(winid) then
+        return false
+    end
+
+    local bufnr = vim.api.nvim_win_get_buf(winid)
+    return vim.api.nvim_win_get_cursor(winid)[1]
+            == vim.api.nvim_buf_line_count(bufnr)
+        and BufHelpers.is_window_bottom_visible(winid)
+end
+
 --- @type table<agentic.Theme.SpinnerState, number>
 local TIMING = {
     generating = 200,
@@ -81,12 +96,20 @@ function StatusAnimation:stop()
     end
 
     if self._extmark_id then
+        local winid = math.floor(vim.fn.bufwinid(self._bufnr))
+        local was_pinned = winid ~= -1 and is_pinned_to_bottom(winid)
+
         pcall(
             vim.api.nvim_buf_del_extmark,
             self._bufnr,
             NS_ANIMATION,
             self._extmark_id
         )
+
+        -- Removing the spinner rows would leave them blank below the end.
+        if was_pinned then
+            BufHelpers.scroll_window_to_bottom(winid)
+        end
     end
 
     self._extmark_id = nil
