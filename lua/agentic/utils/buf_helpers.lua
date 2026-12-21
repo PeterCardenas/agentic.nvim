@@ -83,6 +83,14 @@ local function get_window_bottom_position(winid)
     return line_count, last_row, last_col
 end
 
+--- Rows available for buffer text. nvim_win_get_height() also counts the
+--- winbar row, which would place the bottom one row below the window.
+--- @param winid integer
+--- @return integer
+local function get_window_text_rows(winid)
+    return vim.fn.winheight(winid)
+end
+
 --- @param winid integer
 --- @param start_row integer
 --- @param start_vcol integer|nil
@@ -128,7 +136,7 @@ function BufHelpers.is_window_bottom_visible(winid)
     end)
     local start_row = math.max(0, math.floor(view.topline - 1))
     local start_vcol = math.floor(view.skipcol or 0)
-    local win_height = vim.api.nvim_win_get_height(winid)
+    local win_height = get_window_text_rows(winid)
     local tail_height =
         get_window_tail_height(winid, start_row, start_vcol, win_height + 1)
 
@@ -145,7 +153,7 @@ function BufHelpers.scroll_window_to_bottom(winid)
         return
     end
 
-    local win_height = vim.api.nvim_win_get_height(winid)
+    local win_height = get_window_text_rows(winid)
     local topline = line_count
     local skipcol = 0
     local tail_height = get_window_tail_height(winid, last_row, nil, nil)
@@ -161,6 +169,7 @@ function BufHelpers.scroll_window_to_bottom(winid)
         end
     else
         local start_row = last_row
+        local shown_height = tail_height
 
         while start_row > 0 do
             local height = get_window_tail_height(
@@ -175,9 +184,27 @@ function BufHelpers.scroll_window_to_bottom(winid)
             end
 
             start_row = start_row - 1
+            shown_height = height
         end
 
         topline = start_row + 1
+
+        -- Smoothscroll can show the end of the line above, which fills the rows
+        -- that would otherwise stay blank below the last line.
+        local blank_rows = win_height - shown_height
+        if start_row > 0 and blank_rows > 0 and vim.wo[winid].smoothscroll then
+            local previous_row = start_row - 1
+            local previous_height = vim.api.nvim_win_text_height(winid, {
+                start_row = previous_row,
+                end_row = previous_row,
+            }).all
+
+            topline = previous_row + 1
+            skipcol = vim.api.nvim_win_text_height(winid, {
+                start_row = previous_row,
+                max_height = previous_height - blank_rows,
+            }).end_vcol
+        end
     end
 
     vim.api.nvim_win_call(winid, function()

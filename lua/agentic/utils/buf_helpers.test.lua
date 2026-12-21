@@ -291,5 +291,107 @@ describe("BufHelpers", function()
                 )
             end
         )
+
+        it("does not count the winbar row as visible text", function()
+            vim.api.nvim_win_set_config(winid, { height = 6 })
+            vim.wo[winid].winbar = "header"
+            vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {
+                "line 1",
+                "line 2",
+                "line 3",
+                "line 4",
+                "line 5",
+                "line 6",
+            })
+            vim.api.nvim_win_call(winid, function()
+                vim.fn.winrestview({ lnum = 1, topline = 1 })
+            end)
+
+            assert.is_false(BufHelpers.is_window_bottom_visible(winid))
+        end)
+
+        it(
+            "scroll_window_to_bottom keeps virtual footer lines visible under a winbar",
+            function()
+                local ns =
+                    vim.api.nvim_create_namespace("agentic_test_bottom_tail")
+                vim.api.nvim_win_set_config(winid, { height = 6 })
+                vim.wo[winid].winbar = "header"
+
+                local lines = {}
+                for i = 1, 20 do
+                    lines[i] = "line " .. i
+                end
+                vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+                vim.api.nvim_buf_set_extmark(bufnr, ns, 19, 0, {
+                    virt_lines = {
+                        { { "" } },
+                        { { " spinner ", "Comment" } },
+                        { { "" } },
+                    },
+                    virt_lines_above = false,
+                })
+
+                BufHelpers.scroll_window_to_bottom(winid)
+
+                local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+                local rows = vim.api.nvim_win_text_height(winid, {
+                    start_row = view.topline - 1,
+                    start_vcol = view.skipcol,
+                }).all
+                -- 5 text rows below the winbar: line 19, line 20, 3 virt lines
+                assert.same({ topline = 19, rows = 5 }, {
+                    topline = view.topline,
+                    rows = rows,
+                })
+                assert.is_true(BufHelpers.is_window_bottom_visible(winid))
+            end
+        )
+
+        it(
+            "scroll_window_to_bottom fills the window with a partial line under smoothscroll",
+            function()
+                local lines = {}
+                for i = 1, 10 do
+                    -- 3 screen rows each in a 20 column window
+                    lines[i] = string.format("%02d%s", i, string.rep("x", 48))
+                end
+                vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+
+                BufHelpers.scroll_window_to_bottom(winid)
+
+                local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+                local rows = vim.api.nvim_win_text_height(winid, {
+                    start_row = view.topline - 1,
+                    start_vcol = view.skipcol,
+                }).all
+                assert.same({ topline = 9, skipcol = 20, rows = 5 }, {
+                    topline = view.topline,
+                    skipcol = view.skipcol,
+                    rows = rows,
+                })
+                assert.is_true(BufHelpers.is_window_bottom_visible(winid))
+            end
+        )
+
+        it(
+            "scroll_window_to_bottom keeps whole lines without smoothscroll",
+            function()
+                vim.wo[winid].smoothscroll = false
+                local lines = {}
+                for i = 1, 10 do
+                    lines[i] = string.format("%02d%s", i, string.rep("x", 48))
+                end
+                vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+
+                BufHelpers.scroll_window_to_bottom(winid)
+
+                local view = vim.api.nvim_win_call(winid, vim.fn.winsaveview)
+                assert.same({ topline = 10, skipcol = 0 }, {
+                    topline = view.topline,
+                    skipcol = view.skipcol,
+                })
+            end
+        )
     end)
 end)
