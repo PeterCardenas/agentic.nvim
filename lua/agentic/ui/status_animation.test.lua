@@ -123,6 +123,79 @@ describe("agentic.ui.StatusAnimation", function()
         })
     end)
 
+    describe("in a fast event", function()
+        local Child = require("tests.helpers.child")
+        local child = Child:new()
+
+        before_each(function()
+            child.setup()
+        end)
+
+        after_each(function()
+            child.stop()
+        end)
+
+        it("stops without erroring and re-pins the bottom", function()
+            child.lua([[
+                local BufHelpers = require("agentic.utils.buf_helpers")
+                local StatusAnimation = require("agentic.ui.status_animation")
+                _G.test_bufnr = vim.api.nvim_create_buf(false, true)
+                _G.test_winid = vim.api.nvim_open_win(_G.test_bufnr, true, {
+                    relative = "editor",
+                    width = 20,
+                    height = 5,
+                    row = 0,
+                    col = 0,
+                })
+                local lines = {}
+                for i = 1, 20 do
+                    lines[i] = "line " .. i
+                end
+                vim.api.nvim_buf_set_lines(_G.test_bufnr, 0, -1, false, lines)
+                local animation = StatusAnimation:new(_G.test_bufnr)
+                animation:start("thinking")
+                BufHelpers.scroll_window_to_bottom(_G.test_winid)
+
+                -- ACP responses arrive in libuv callbacks, where most API
+                -- functions are not allowed.
+                _G.test_result = nil
+                local timer = assert(vim.uv.new_timer())
+                timer:start(0, 0, function()
+                    timer:close()
+                    local ok, err = pcall(function()
+                        animation:stop()
+                    end)
+                    _G.test_result = ok and "ok" or tostring(err)
+                end)
+            ]])
+
+            --- @type table|nil
+            local state = nil
+            for _ = 1, 100 do
+                state = child.lua_get([[{
+                    result = _G.test_result,
+                    marks = #vim.api.nvim_buf_get_extmarks(
+                        _G.test_bufnr,
+                        vim.api.nvim_get_namespaces().agentic_animation,
+                        0,
+                        -1,
+                        {}
+                    ),
+                    topline = vim.api.nvim_win_call(
+                        _G.test_winid,
+                        vim.fn.winsaveview
+                    ).topline,
+                }]])
+                if state.result and state.marks == 0 then
+                    break
+                end
+                vim.uv.sleep(10)
+            end
+
+            assert.same({ result = "ok", marks = 0, topline = 16 }, state)
+        end)
+    end)
+
     it("keeps a scrolled-up view when stopping", function()
         local lines = {}
         for i = 1, 20 do

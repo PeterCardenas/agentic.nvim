@@ -34,6 +34,24 @@ local function is_pinned_to_bottom(winid)
         and BufHelpers.is_window_bottom_visible(winid)
 end
 
+--- @param bufnr integer
+--- @param extmark_id integer
+local function remove_spinner(bufnr, extmark_id)
+    if not vim.api.nvim_buf_is_valid(bufnr) then
+        return
+    end
+
+    local winid = math.floor(vim.fn.bufwinid(bufnr))
+    local was_pinned = winid ~= -1 and is_pinned_to_bottom(winid)
+
+    vim.api.nvim_buf_del_extmark(bufnr, NS_ANIMATION, extmark_id)
+
+    -- Removing the spinner rows would leave them blank below the end.
+    if was_pinned then
+        BufHelpers.scroll_window_to_bottom(winid)
+    end
+end
+
 --- @type table<agentic.Theme.SpinnerState, number>
 local TIMING = {
     generating = 200,
@@ -43,11 +61,11 @@ local TIMING = {
 }
 
 --- @class agentic.ui.StatusAnimation
---- @field _bufnr number Buffer number where animation is rendered
+--- @field _bufnr integer Buffer number where animation is rendered
 --- @field _state? agentic.Theme.SpinnerState Current animation state
 --- @field _next_frame_handle? uv.uv_timer_t One-shot deferred function handle from vim.defer_fn
 --- @field _spinner_idx number Current spinner frame index
---- @field _extmark_id? number Current extmark ID
+--- @field _extmark_id? integer Current extmark ID
 local StatusAnimation = {}
 StatusAnimation.__index = StatusAnimation
 
@@ -95,20 +113,16 @@ function StatusAnimation:stop()
         self._next_frame_handle = nil
     end
 
-    if self._extmark_id then
-        local winid = math.floor(vim.fn.bufwinid(self._bufnr))
-        local was_pinned = winid ~= -1 and is_pinned_to_bottom(winid)
-
-        pcall(
-            vim.api.nvim_buf_del_extmark,
-            self._bufnr,
-            NS_ANIMATION,
-            self._extmark_id
-        )
-
-        -- Removing the spinner rows would leave them blank below the end.
-        if was_pinned then
-            BufHelpers.scroll_window_to_bottom(winid)
+    local extmark_id = self._extmark_id
+    if extmark_id then
+        -- ACP responses can stop the animation from a libuv callback, where
+        -- these API calls are not allowed.
+        if vim.in_fast_event() then
+            vim.schedule(function()
+                remove_spinner(self._bufnr, extmark_id)
+            end)
+        else
+            remove_spinner(self._bufnr, extmark_id)
         end
     end
 
