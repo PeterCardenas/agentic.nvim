@@ -169,7 +169,8 @@ When implementing ANY feature:
 
 - 🚨 **NEVER pass a callback to `vim.uv` directly** - Use `agentic.utils.uv`,
   which runs callbacks on the main loop. Raw libuv callbacks are fast events,
-  where most of the Neovim API raises `E5560`. Enforced by `make astgrep`
+  where most of the Neovim API raises `E5560`. Do not alias `vim.uv` or its
+  functions either, as that hides callbacks. Enforced by `make astgrep`
 - 🚨 **NEVER use `vim.notify` directly** - Always use `Logger.notify` to avoid
   fast context errors
 - ⚠️ Logger only has `debug()`, `debug_to_file()`, and `notify()` methods - no

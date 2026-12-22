@@ -1,0 +1,28 @@
+id: no-uv-alias
+language: lua
+severity: error
+message: Aliasing vim.uv hides raw callbacks from the no-raw-uv-callback rule.
+note: Call vim.uv.<function>() directly, or use agentic.utils.uv for callbacks.
+ignores:
+  - lua/agentic/utils/uv.lua
+  # Tests stub vim.uv.
+  - "**/*.test.lua"
+rule:
+  any:
+    # vim.uv used as a value (or indexed with brackets) instead of vim.uv.name
+    - kind: dot_index_expression
+      regex: ^vim\.(uv|loop)$
+      not:
+        inside:
+          kind: dot_index_expression
+    - kind: bracket_index_expression
+      regex: ^vim\[\s*["'](uv|loop)["']\s*\]$
+    # Function stored in a variable, table or returned
+    - kind: dot_index_expression
+      regex: ^vim\.(uv|loop)\.\w+$
+      inside:
+        any:
+          - kind: expression_list
+          - kind: field
+          - kind: binary_expression
+    - pattern: require("luv")

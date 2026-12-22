@@ -1,6 +1,5 @@
 local Logger = require("agentic.utils.logger")
 local Uv = require("agentic.utils.uv")
-local uv = vim.uv or vim.loop
 
 --- @alias agentic.acp.TransportType "stdio" | "tcp" | "websocket"
 
@@ -105,9 +104,9 @@ function M.create_stdio_transport(config, callbacks)
     function transport:start()
         callbacks.on_state_change("connecting")
 
-        local stdin = uv.new_pipe(false)
-        local stdout = uv.new_pipe(false)
-        local stderr = uv.new_pipe(false)
+        local stdin = vim.uv.new_pipe(false)
+        local stdout = vim.uv.new_pipe(false)
+        local stderr = vim.uv.new_pipe(false)
 
         if not stdin or not stdout or not stderr then
             callbacks.on_state_change("error")
@@ -295,7 +294,7 @@ function M.create_stdio_transport(config, callbacks)
             local process_ids = M._read_proc_children(pid)
 
             for _, cpid in ipairs(process_ids) do
-                local success = pcall(uv.kill, cpid, 15) -- SIGTERM
+                local success = pcall(vim.uv.kill, cpid, 15) -- SIGTERM
                 if not success then
                     Logger.debug("Failed to kill process: " .. tostring(cpid))
                 else

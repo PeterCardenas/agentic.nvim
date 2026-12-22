@@ -5,7 +5,7 @@
 --- loop, so callers never have to. `make astgrep` rejects raw callbacks
 --- anywhere else.
 
-local uv = vim.uv or vim.loop
+local uv = vim.uv
 
 --- @class agentic.utils.Uv
 local Uv = {}

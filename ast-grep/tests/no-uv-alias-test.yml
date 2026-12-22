@@ -1,0 +1,20 @@
+id: no-uv-alias
+valid:
+  - local now = vim.uv.hrtime()
+  - local cwd = vim.uv.cwd() or ""
+  - local ok, stat = pcall(vim.uv.fs_stat, path)
+  - return vim.uv.fs_open(path, "w", 438)
+  - local Uv = require("agentic.utils.uv")
+invalid:
+  - local x = vim.uv
+  - local uv = vim.uv or vim.loop
+  - x = vim.loop
+  - local t = { uv = vim.uv }
+  - local t = { stat = vim.uv.fs_stat }
+  - setup(vim.uv)
+  - return vim.uv
+  - local stat = vim.uv.fs_stat
+  - local stat = vim.uv.fs_stat or fallback
+  - local x = vim["uv"]
+  - vim.uv["spawn"]("sh", {}, on_exit)
+  - local uv = require("luv")
