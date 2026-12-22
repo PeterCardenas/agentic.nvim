@@ -2,6 +2,7 @@ local Config = require("agentic.config")
 local Logger = require("agentic.utils.logger")
 local FileSystem = require("agentic.utils.file_system")
 local ToolCallBody = require("agentic.utils.tool_call_body")
+local Uv = require("agentic.utils.uv")
 
 --- @class agentic.ui.ChatHistory.UserMessage
 --- @field type "user"
@@ -281,36 +282,6 @@ local function read_file_sync(path)
     return table.concat(lines, "\n")
 end
 
---- @param path string
---- @param callback fun(content: string|nil)
-local function read_file_async(path, callback)
-    vim.uv.fs_open(path, "r", 438, function(open_err, fd)
-        if open_err or not fd then
-            vim.schedule(function()
-                callback(nil)
-            end)
-            return
-        end
-
-        vim.uv.fs_fstat(fd, function(stat_err, stat)
-            if stat_err or not stat then
-                vim.uv.fs_close(fd)
-                vim.schedule(function()
-                    callback(nil)
-                end)
-                return
-            end
-
-            vim.uv.fs_read(fd, stat.size, 0, function(read_err, content)
-                vim.uv.fs_close(fd)
-                vim.schedule(function()
-                    callback(read_err and nil or content)
-                end)
-            end)
-        end)
-    end)
-end
-
 --- @type fun(path: string, content: string): boolean, string|nil
 local write_file_atomic_sync = function(_path, _content)
     error("metadata writer not initialized")
@@ -375,13 +346,13 @@ local function read_session_metadata(session_id, sessions_folder, callback)
         return
     end
 
-    read_file_async(metadata_path, function(content)
+    Uv.read_file(metadata_path, function(content)
         local metadata = decode_session_metadata(content, session_id)
         if not metadata then
             callback(nil, "Invalid session metadata")
             return
         end
-        read_file_async(
+        Uv.read_file(
             vim.fs.joinpath(sessions_folder, session_id .. ".jsonl"),
             function(jsonl_content)
                 if
@@ -839,7 +810,7 @@ function ChatHistory.load(session_id, callback, sessions_folder)
                 return
             end
 
-            read_file_async(
+            Uv.read_file(
                 vim.fs.joinpath(sessions_folder, session_id .. ".jsonl"),
                 function(content)
                     if not content then

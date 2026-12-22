@@ -1,4 +1,5 @@
 local Logger = require("agentic.utils.logger")
+local Uv = require("agentic.utils.uv")
 local uv = vim.uv or vim.loop
 
 --- @alias agentic.acp.TransportType "stdio" | "tcp" | "websocket"
@@ -119,7 +120,7 @@ function M.create_stdio_transport(config, callbacks)
         local env = config.env
 
         -- Inherit full parent environment to support Nix, AWS Bedrock, proxies, custom CA bundles, etc.
-        -- uv.spawn replaces the entire environment, so we must explicitly include everything
+        -- Uv.spawn replaces the entire environment, so we must explicitly include everything
         local env_map = {}
         for k, v in pairs(vim.fn.environ()) do
             env_map[k] = v
@@ -143,7 +144,7 @@ function M.create_stdio_transport(config, callbacks)
         end
 
         --- @diagnostic disable-next-line: missing-fields
-        local handle, pid = uv.spawn(config.command, {
+        local handle, pid = Uv.spawn(config.command, {
             args = args,
             env = final_env,
             stdio = { stdin, stdout, stderr },
@@ -218,7 +219,7 @@ function M.create_stdio_transport(config, callbacks)
         callbacks.on_state_change("connected")
 
         local chunks = ""
-        stdout:read_start(function(err, data)
+        Uv.read_start(stdout, function(err, data)
             if err then
                 Logger.notify("ACP stdout error: " .. err, vim.log.levels.ERROR)
                 callbacks.on_state_change("error")
@@ -248,7 +249,7 @@ function M.create_stdio_transport(config, callbacks)
             end
         end)
 
-        stderr:read_start(function(_, data)
+        Uv.read_start(stderr, function(_, data)
             if data then
                 -- Always capture stderr for error reporting
                 local trimmed = vim.trim(data)
@@ -266,9 +267,7 @@ function M.create_stdio_transport(config, callbacks)
                 end
 
                 if not should_ignore then
-                    vim.schedule(function()
-                        Logger.debug("ACP stderr: ", data)
-                    end)
+                    Logger.debug("ACP stderr: ", data)
                 end
             end
         end)

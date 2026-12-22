@@ -5,6 +5,7 @@ local SessionRegistry = require("agentic.session_registry")
 local SessionRestore = require("agentic.session_restore")
 local Object = require("agentic.utils.object")
 local Logger = require("agentic.utils.logger")
+local Uv = require("agentic.utils.uv")
 local ChatHistory = require("agentic.ui.chat_history")
 
 --- @class agentic.Agentic
@@ -460,20 +461,12 @@ function Agentic.setup(opts)
     end
 
     -- Setup signal handlers for graceful shutdown
-    local sigterm_handler = vim.uv.new_signal()
-    if sigterm_handler then
-        vim.uv.signal_start(sigterm_handler, "sigterm", function(_sigName)
-            AgentInstance:cleanup_all()
-        end)
+    local function cleanup_agents()
+        AgentInstance:cleanup_all()
     end
-
-    -- SIGINT handler (Ctrl-C) - note: may not trigger in raw terminal mode
-    local sigint_handler = vim.uv.new_signal()
-    if sigint_handler then
-        vim.uv.signal_start(sigint_handler, "sigint", function(_sigName)
-            AgentInstance:cleanup_all()
-        end)
-    end
+    Uv.on_signal("sigterm", cleanup_agents)
+    -- SIGINT (Ctrl-C) may not trigger in raw terminal mode
+    Uv.on_signal("sigint", cleanup_agents)
 end
 
 return Agentic

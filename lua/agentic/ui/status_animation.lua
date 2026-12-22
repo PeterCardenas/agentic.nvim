@@ -113,17 +113,8 @@ function StatusAnimation:stop()
         self._next_frame_handle = nil
     end
 
-    local extmark_id = self._extmark_id
-    if extmark_id then
-        -- ACP responses can stop the animation from a libuv callback, where
-        -- these API calls are not allowed.
-        if vim.in_fast_event() then
-            vim.schedule(function()
-                remove_spinner(self._bufnr, extmark_id)
-            end)
-        else
-            remove_spinner(self._bufnr, extmark_id)
-        end
+    if self._extmark_id then
+        remove_spinner(self._bufnr, self._extmark_id)
     end
 
     self._extmark_id = nil
