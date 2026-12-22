@@ -1,0 +1,61 @@
+id: no-raw-uv-callback
+language: lua
+severity: error
+message: Raw libuv callbacks run in a fast event, where most Neovim API raises E5560.
+note: Use agentic.utils.uv (add a wrapper there if needed), or wrap the callback in vim.schedule_wrap().
+ignores:
+  - lua/agentic/utils/uv.lua
+  # Tests enter fast events on purpose.
+  - "**/*.test.lua"
+rule:
+  any:
+    # Functions that only make sense with a callback. Matching the reference
+    # instead of the call also catches pcall(uv.spawn, ...).
+    - kind: dot_index_expression
+      regex: ^(vim\.)?(uv|loop)\.(spawn|\w+_start|new_(timer|signal|async|check|idle|prepare|poll|fs_event|fs_poll|work)|listen|getaddrinfo|getnameinfo)$
+    - kind: method_index_expression
+      regex: :(read_start|recv_start|listen)$
+    # Inline callback given to any uv function.
+    - kind: function_definition
+      inside:
+        kind: arguments
+        inside:
+          kind: function_call
+          has:
+            field: name
+            regex: ^(vim\.)?(uv|loop)\.\w+$
+    # Named callback: one argument more than the synchronous form takes.
+    - matches: uv-call
+      has:
+        field: name
+        regex: \.fs_(stat|lstat|fstat|close|unlink|rmdir|mkdtemp|mkstemp|realpath|readlink|fsync|fdatasync|statfs)$
+      all:
+        - has: { kind: arguments, has: { nthChild: 2, matches: unscheduled } }
+    - matches: uv-call
+      has:
+        field: name
+        regex: \.fs_(mkdir|rename|chmod|fchmod|access|ftruncate|link)$
+      all:
+        - has: { kind: arguments, has: { nthChild: 3, matches: unscheduled } }
+    - matches: uv-call
+      has:
+        field: name
+        regex: \.fs_(open|read|write|utime|futime|chown|fchown|sendfile)$
+      all:
+        - has: { kind: arguments, has: { nthChild: 4, matches: unscheduled } }
+    # vim.system() also calls on_exit in a fast event.
+    - kind: function_call
+      has:
+        field: name
+        regex: ^vim\.system$
+      all:
+        - has: { kind: arguments, has: { nthChild: 3, matches: unscheduled } }
+utils:
+  uv-call:
+    kind: function_call
+    has:
+      field: name
+      regex: ^(vim\.)?(uv|loop)\.\w+$
+  unscheduled:
+    not:
+      regex: ^vim\.schedule_wrap\(

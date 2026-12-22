@@ -2,11 +2,12 @@
 NVIM     ?= nvim
 EMMYLUA  ?= $(shell which emmylua_check 2>/dev/null || echo "$(HOME)/.local/share/nvim/mason/bin/emmylua_check")
 SELENE   ?= $(shell which selene 2>/dev/null || echo "$(HOME)/.local/share/nvim/mason/bin/selene")
+ASTGREP  ?= $(shell which ast-grep 2>/dev/null || echo "$(HOME)/.local/share/nvim/mason/bin/ast-grep")
 STYLUA   ?= $(shell which stylua 2>/dev/null || echo "$(HOME)/.local/share/nvim/mason/bin/stylua")
 
 PROJECT ?= lua/ tests/
 
-.PHONY: emmylua luals selene selene-file format-check format format-file check test validate install-hooks
+.PHONY: emmylua luals selene selene-file astgrep format-check format format-file check test validate install-hooks
 
 test:
 	$(NVIM) --headless -u tests/init.lua -c "lua require('tests.runner').run()"
@@ -40,6 +41,11 @@ selene:
 selene-file:
 	"$(SELENE)" "$(FILE)"
 
+# Project rules that selene cannot express; also tests the rules themselves
+astgrep:
+	"$(ASTGREP)" test --skip-snapshot-tests
+	"$(ASTGREP)" scan lua/
+
 # StyLua formatting check
 format-check:
 	"$(STYLUA)" --check .
@@ -53,7 +59,7 @@ format-file:
 	"$(STYLUA)" "$(FILE)"
 
 # Convenience aggregator, NOT to be used in the CI
-check: format-check emmylua selene
+check: format-check emmylua selene astgrep
 
 # Run all validations with output redirection for AI agents
 validate:
@@ -82,6 +88,11 @@ validate:
 	rc_selene=$$?; \
 	if [ $$rc_selene -ne 0 ]; then append_failed_step selene; fi; \
 	echo "selene: $$rc_selene (took $$(($$(date +%s) - start))s) - log: .local/agentic_selene_output.log"; \
+	start=$$(date +%s); \
+	$(MAKE) astgrep > .local/agentic_astgrep_output.log 2>&1; \
+	rc_astgrep=$$?; \
+	if [ $$rc_astgrep -ne 0 ]; then append_failed_step astgrep; fi; \
+	echo "astgrep: $$rc_astgrep (took $$(($$(date +%s) - start))s) - log: .local/agentic_astgrep_output.log"; \
 	start=$$(date +%s); \
 	$(MAKE) test > .local/agentic_test_output.log 2>&1; \
 	rc_test=$$?; \

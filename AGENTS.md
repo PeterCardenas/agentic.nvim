@@ -167,6 +167,9 @@ When implementing ANY feature:
 
 **Important Notes:**
 
+- 🚨 **NEVER pass a callback to `vim.uv` directly** - Use `agentic.utils.uv`,
+  which runs callbacks on the main loop. Raw libuv callbacks are fast events,
+  where most of the Neovim API raises `E5560`. Enforced by `make astgrep`
 - 🚨 **NEVER use `vim.notify` directly** - Always use `Logger.notify` to avoid
   fast context errors
 - ⚠️ Logger only has `debug()`, `debug_to_file()`, and `notify()` methods - no
@@ -369,6 +372,7 @@ This single command runs:
 - `make format` - Format all Lua files
 - `make emmylua` - Type checking
 - `make selene` - Linting
+- `make astgrep` - Project-specific lint rules
 - `make test` - All tests
 
 **Why use `make validate`:**
@@ -378,14 +382,15 @@ This single command runs:
 - Ensures all checks pass together
 - Output redirected to log files automatically
 
-**Output format (exactly 5-6 lines):**
+**Output format (exactly 6-7 lines):**
 
-The `make validate` command outputs **only 5-6 short lines** to stdout. Example:
+The `make validate` command outputs **only 6-7 short lines** to stdout. Example:
 
 ```bash
 format: 0 (took 1s) - log: .local/agentic_format_output.log
 emmylua: 0 (took 2s) - log: .local/agentic_emmylua_output.log
 selene: 0 (took 0s) - log: .local/agentic_selene_output.log
+astgrep: 0 (took 0s) - log: .local/agentic_astgrep_output.log
 test: 0 (took 1s) - log: .local/agentic_test_output.log
 Total: 4s
 ```
@@ -404,7 +409,7 @@ Each line shows: `{task}: {exit_code} (took {seconds}s) - log: {log_path}`
 
 **🚨 FORBIDDEN: Output redirection**
 
-- **NEVER redirect `make validate` output** - it's already minimal (5-6 lines)
+- **NEVER redirect `make validate` output** - it's already minimal (6-7 lines)
 - **NEVER use `> file`, `>> file`, `2>&1`, `| tee`, etc.** on `make validate`
 - **NEVER use `head`, `tail`, or pipes** on `make validate` output
 - The command handles its own log file redirection internally
@@ -415,7 +420,7 @@ make validate > my_output.log
 make validate 2>&1 | tee output.log
 make validate | head -20
 
-# ✅ CORRECT - Run directly, read the 5-6 lines output
+# ✅ CORRECT - Run directly, read the 6-7 lines output
 make validate
 ```
 
@@ -427,6 +432,7 @@ project root:
 - `.local/agentic_format_output.log` - StyLua formatting output
 - `.local/agentic_emmylua_output.log` - EmmyLua type checking output
 - `.local/agentic_selene_output.log` - Selene linting output
+- `.local/agentic_astgrep_output.log` - Project-specific lint output
 - `.local/agentic_test_output.log` - Test runner output
 
 **Rules:**
@@ -462,6 +468,7 @@ project and provides comprehensive type checking.
 - `make emmylua` - Run EmmyLua headless diagnosis (type checking) -
   **Use this for full project type checks**
 - `make selene` - Run Selene linter (Lua linting)
+- `make astgrep` - Run and test the project rules in `ast-grep/`
 - `make format` - Format all Lua files with StyLua
 - `make format-file FILE=path/to/file.lua` - Format a specific file
 

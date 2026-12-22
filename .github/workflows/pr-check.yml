@@ -10,6 +10,8 @@ on:
       - '.luarc.json'
       - 'stylua.toml'
       - 'selene.toml'
+      - 'sgconfig.yml'
+      - 'ast-grep/**'
       - 'vim.toml'
       - '.github/workflows/pr-check.yml'
   push:
@@ -21,6 +23,8 @@ on:
       - '.luarc.json'
       - 'stylua.toml'
       - 'selene.toml'
+      - 'sgconfig.yml'
+      - 'ast-grep/**'
       - 'vim.toml'
   workflow_dispatch:
 
@@ -32,6 +36,7 @@ env:
   EMMYLUA_VERSION: 0.22.0
   STYLUA_VERSION: 2.3.1
   SELENE_VERSION: 0.30.0
+  ASTGREP_VERSION: 0.45.3
 
 jobs:
   format:
@@ -88,6 +93,26 @@ jobs:
         run: |
           export PATH="$PWD/.local/bin:$PATH"
           make selene
+
+      - name: Cache ast-grep
+        id: cache-astgrep
+        uses: actions/cache@v4
+        with:
+          path: .local/bin/ast-grep
+          key: ast-grep-${{ runner.os }}-${{ env.ASTGREP_VERSION }}
+
+      - name: Install ast-grep
+        if: steps.cache-astgrep.outputs.cache-hit != 'true'
+        run: |
+          curl -sL "https://github.com/ast-grep/ast-grep/releases/download/${{ env.ASTGREP_VERSION }}/app-x86_64-unknown-linux-gnu.zip" -o ast-grep.zip
+          unzip -q ast-grep.zip ast-grep -d .local/bin/
+          chmod +x .local/bin/ast-grep
+          rm ast-grep.zip
+
+      - name: Run ast-grep
+        run: |
+          export PATH="$PWD/.local/bin:$PATH"
+          make astgrep
 
   test:
     runs-on: ubuntu-latest
