@@ -39,8 +39,9 @@ function M._generate_message_chunk(text, role)
 end
 
 --- @param path string
+--- @param prompt_capabilities? agentic.acp.PromptCapabilities
 --- @return agentic.acp.Content
-function M.create_file_content(path)
+function M.create_file_content(path, prompt_capabilities)
     local abs_path = FileSystem.to_absolute_path(path)
     local uri = "file://" .. abs_path
     local ext = FileSystem.get_file_extension(path)
@@ -62,8 +63,9 @@ function M.create_file_content(path)
 
     mime = FileSystem.AUDIO_MIMES[ext]
 
-    -- It's an audio file
-    if mime then
+    -- ACP forbids audio blocks unless the agent advertises them; a link still
+    -- lets the agent open the file with its own tools instead of losing it.
+    if mime and prompt_capabilities and prompt_capabilities.audio then
         --- @type agentic.acp.AudioContent
         local content = {
             type = "audio",
