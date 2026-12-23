@@ -1268,7 +1268,7 @@ describe("agentic.ui.MessageWriter", function()
             }, vim.list_slice(lines, 1, 6))
         end)
 
-        it("shows multiline execute arguments in the body", function()
+        it("shows multiline execute arguments in a bash code fence", function()
             writer:write_tool_call_block({
                 tool_call_id = "heredoc-exec",
                 status = "completed",
@@ -1294,15 +1294,43 @@ describe("agentic.ui.MessageWriter", function()
             header = assert.not_nil(header)
             assert.equal(" execute(python3 - <<'PY') ", header)
             assert.same({
+                "````bash",
                 "python3 - <<'PY'",
                 "from pathlib import Path",
                 "Path('/tmp/example').write_text('value')",
                 "PY",
+                "````",
                 "",
                 "````console",
                 "done",
                 "````",
-            }, vim.list_slice(lines, 2, 9))
+            }, vim.list_slice(lines, 2, 11))
+        end)
+
+        it("keeps markdown in multiline execute arguments fenced", function()
+            writer:write_tool_call_block({
+                tool_call_id = "markdown-heredoc-exec",
+                status = "completed",
+                kind = "execute",
+                argument = table.concat({
+                    "cat > /tmp/body.md <<'EOF'",
+                    "## Why",
+                    "```json",
+                    "EOF",
+                }, "\n"),
+            })
+
+            local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+            assert.same({
+                " execute(cat > /tmp/body.md <<'EOF') ",
+                "````bash",
+                "cat > /tmp/body.md <<'EOF'",
+                "## Why",
+                "```json",
+                "EOF",
+                "````",
+                "",
+            }, vim.list_slice(lines, 1, 8))
         end)
 
         it("truncates large execute bodies in the chat buffer", function()

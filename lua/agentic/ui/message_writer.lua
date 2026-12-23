@@ -1344,7 +1344,11 @@ function MessageWriter:_prepare_block_lines(tool_call_block)
     else
         local argument_lines = multiline_tool_call_argument_lines(argument)
         if kind == "execute" and argument_lines then
+            -- Fence the command so heredoc bodies (markdown, ``` fences,
+            -- headings) cannot leak into the chat's markdown parse.
+            table.insert(lines, "````bash")
             vim.list_extend(lines, argument_lines)
+            table.insert(lines, "````")
             if tool_call_block.body and #tool_call_block.body > 0 then
                 table.insert(lines, "")
             end
